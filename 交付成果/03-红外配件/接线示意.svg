@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="690" viewBox="0 0 1000 690" role="img" aria-label="ESP32-C3 红外配件接线图：接收器使用3.3V，OUT接GPIO7；发射器使用独立5V电源，IN接GPIO20，所有GND共地">
+<style>text{font-family:system-ui,'Microsoft YaHei',sans-serif;fill:#222;font-size:19px}.title{font-size:27px;font-weight:700}.small{font-size:16px}.pin{font-family:ui-monospace,Consolas,monospace;font-size:20px}.box{fill:#fff;stroke:#b9b5ad;stroke-width:2}.wire{fill:none;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}.v33{stroke:#b43c32}.v5{stroke:#bc6b12}.gnd{stroke:#41464c}.signal{stroke:#167c83}</style>
+<rect width="1000" height="690" fill="#faf8f4" />
+<text x="40" y="48" class="title" font-family="Microsoft YaHei,sans-serif" font-size="27" fill="#222" font-weight="700">红外配件接线：看引脚文字，不按物理位置数针脚</text>
+<text x="40" y="81" class="small" font-family="Microsoft YaHei,sans-serif" font-size="16" fill="#222">示意图不代表实物引脚排列。接线前断开 USB 和外部电源。</text>
+<rect x="48" y="137" width="265" height="217" rx="12" class="box" fill="#fff" stroke="#b9b5ad" stroke-width="2" />
+<text x="70" y="176" font-weight="700" font-family="Microsoft YaHei,sans-serif" font-size="19" fill="#222">3.3V 红外接收模块</text>
+<text x="70" y="213" class="small" font-family="Microsoft YaHei,sans-serif" font-size="16" fill="#222">OUT 必须是 3.3V 电平</text>
+<text x="225" y="255" class="pin" font-family="Consolas,monospace" font-size="20" fill="#222">VCC</text><text x="225" y="294" class="pin" font-family="Consolas,monospace" font-size="20" fill="#222">OUT</text><text x="225" y="333" class="pin" font-family="Consolas,monospace" font-size="20" fill="#222">GND</text>
+<rect x="391" y="137" width="230" height="340" rx="12" class="box" fill="#fff" stroke="#b9b5ad" stroke-width="2" />
+<text x="413" y="177" font-weight="700" font-family="Microsoft YaHei,sans-serif" font-size="19" fill="#222">ESP32-C3</text><text x="413" y="207" font-family="Microsoft YaHei,sans-serif" font-size="19" fill="#222">Super Mini</text>
+<text x="412" y="255" class="pin" font-family="Consolas,monospace" font-size="20" fill="#222">3V3</text><text x="412" y="294" class="pin" font-family="Consolas,monospace" font-size="20" fill="#222">GPIO7</text><text x="412" y="333" class="pin" font-family="Consolas,monospace" font-size="20" fill="#222">GND</text>
+<text x="412" y="385" class="pin" font-family="Consolas,monospace" font-size="20" fill="#222">GPIO20</text><text x="412" y="444" class="small" font-family="Microsoft YaHei,sans-serif" font-size="16" fill="#222">C3 通过 USB 供电</text>
+<rect x="704" y="137" width="254" height="253" rx="12" class="box" fill="#fff" stroke="#b9b5ad" stroke-width="2" />
+<text x="723" y="177" font-weight="700" font-family="Microsoft YaHei,sans-serif" font-size="19" fill="#222">带驱动的红外发射模块</text>
+<text x="723" y="213" class="small" font-family="Microsoft YaHei,sans-serif" font-size="16" fill="#222">IN 支持 3.3V 高有效载波</text>
+<text x="724" y="255" class="pin" font-family="Consolas,monospace" font-size="20" fill="#222">VCC（5V）</text><text x="724" y="294" class="pin" font-family="Consolas,monospace" font-size="20" fill="#222">IN</text><text x="724" y="333" class="pin" font-family="Consolas,monospace" font-size="20" fill="#222">GND</text>
+<path d="M313 249H391" class="wire v33" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" stroke="#b43c32" /><path d="M313 288H391" class="wire signal" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" stroke="#167c83" /><path d="M313 327H391" class="wire gnd" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" stroke="#41464c" />
+<path d="M621 379H663V288H704" class="wire signal" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" stroke="#167c83" />
+<path d="M350 327V516H681V327H704" class="wire gnd" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" stroke="#41464c" />
+<circle xmlns="http://www.w3.org/2000/svg" cx="350" cy="327" r="5" fill="#41464c" /><circle cx="640" cy="516" r="6" fill="#41464c" />
+<rect x="704" y="460" width="254" height="119" rx="12" class="box" fill="#fff" stroke="#b9b5ad" stroke-width="2" />
+<text x="723" y="494" font-weight="700" font-family="Microsoft YaHei,sans-serif" font-size="19" fill="#222">独立稳定的 5V 电源</text>
+<text x="723" y="534" class="pin" font-family="Consolas,monospace" font-size="20" fill="#222">−（负极）</text><text x="865" y="559" class="pin" font-family="Consolas,monospace" font-size="20" fill="#222">+5V</text>
+<path d="M704 528H640V516" class="wire gnd" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" stroke="#41464c" />
+<path d="M958 552H979V249H958" class="wire v5" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" stroke="#bc6b12" />
+<text x="48" y="532" font-weight="700" font-family="Microsoft YaHei,sans-serif" font-size="19" fill="#222">所有 GND 相连，就是“共地”。</text>
+<text x="48" y="570" class="small" font-family="Microsoft YaHei,sans-serif" font-size="16" fill="#222">红线：3.3V　橙线：外部 5V　青线：信号　深灰：GND</text>
+<rect x="40" y="601" width="918" height="57" rx="8" fill="#fff0dd" />
+<text x="58" y="636" class="small" font-family="Microsoft YaHei,sans-serif" font-size="16" fill="#222">外部 +5V 只接发射模块 VCC；不要接 C3 的 3V3、GPIO，也不要与 USB 供电的 5V 脚并接。</text>
+</svg>

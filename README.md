@@ -4,7 +4,17 @@
 
 本仓库基于 [zoushui 的 Muggles' Wand](https://github.com/zou-shui/MugglesWand) 扩展，保留原项目的硬件、外壳和基础固件。本版本新增独立的手势训练流程、Home Assistant 配置，以及通过 ESP-NOW 连接的红外配件。
 
-[魔杖固件 6.4 稳定版](2.Firmware/releases/6.4/) · [查看硬件资料](1.Hardware/) · [下载手势训练工具](3.Software/4.GestureTrainer/README.md)
+## 下载与使用
+
+当前推荐 **魔杖固件 6.4 稳定版**。按你要做的事选择入口。
+
+| 我要做什么 | 从这里开始 |
+| --- | --- |
+| 给魔杖刷机或升级 | [魔杖固件 6.4](交付成果/01-魔杖固件/README.md) |
+| 在电脑上录制和训练手势 | [Windows 手势训练工具](交付成果/02-手势训练工具/README.md) |
+| 制作红外配件、学习遥控器 | [红外配件与实拍教程](交付成果/03-红外配件/README.md) |
+
+[全部下载与说明](交付成果/README.md) · [魔杖 6.4 稳定版发布页](https://github.com/WuYuStar/MugglesWand-IR/releases/tag/v0.2.0)
 
 ![魔杖固件的发送指令、手势与灯效、设备信息、红外配件四个页面](5.Others/Images/魔杖固件四页总览.png)
 
@@ -28,7 +38,7 @@
 
 ### 训练自己的手势
 
-[手势训练工具](3.Software/4.GestureTrainer/README.md)提供“录制 → 检查数据 → 训练 → 测试 → 上传模型”流程。电脑负责模型训练，魔杖负责实时识别、功能与灯效设置。上传模型后，回到魔杖网页给新手势分配动作。
+[手势训练工具](交付成果/02-手势训练工具/README.md)提供“录制 → 检查数据 → 训练 → 测试 → 上传模型”流程。电脑负责模型训练，魔杖负责实时识别、功能与灯效设置。上传模型后，回到魔杖网页给新手势分配动作。
 
 ### 配置 Home Assistant
 
@@ -37,6 +47,10 @@
 ## 红外配件扩展
 
 ESP32-C3 Super Mini 连接红外接收和发射模块，与魔杖通过 ESP-NOW 通信。C3 保存学到的信号；魔杖网页负责连接、学习入口和手势绑定。
+
+![插在面包板上的红外接收模块、红外发射模块和 ESP32-C3 Super Mini](交付成果/03-红外配件/photos/ir-accessory-front.jpg)
+
+左侧黑色模块学习遥控器信号，中间带透镜的模块负责发射，右侧 ESP32-C3 与魔杖通信。[查看斜俯视实拍和接线步骤](交付成果/03-红外配件/README.md)
 
 ![魔杖与 ESP32-C3 红外配件的通信示意](5.Others/Images/ir-system.svg)
 
@@ -58,20 +72,19 @@ ESP32-C3 Super Mini 连接红外接收和发射模块，与魔杖通过 ESP-NOW 
 
 魔杖和 C3 使用 ESP-NOW 信道 1。若魔杖同时连接 Home Assistant 所用 Wi-Fi，而该网络在其他信道，网页会显示冲突。普通解调接收头无法测量遥控器原载波，部分长帧和滚动码设备可能无法重放。
 
-## 项目内容
+## 硬件与源码
 
 | 位置 | 内容 |
 | --- | --- |
-| [魔杖固件源码](https://github.com/WuYuStar/MugglesWand-IR-Firmware) | ESP32-S3 固件，通过 Git 子模块引用 |
+| [魔杖固件源码](2.Firmware/MugglesWand-src/) | ESP32-S3 魔杖本体固件 |
 | [红外配件固件](2.Firmware/IRLearner-C3/) | ESP32-C3 固件、分区表与调试说明 |
-| [6.4 魔杖固件稳定版](2.Firmware/releases/6.4/) · [C3 镜像及 6.3-rc1 基线](2.Firmware/release-ir-espnow/README.md) | 应用镜像、首次烧录与实物验收说明 |
 | [手势训练工具](3.Software/4.GestureTrainer/) | 动作采集、模型训练、测试与上传 |
 | [硬件资料](1.Hardware/) · [外壳模型](4.Model/) | 主板与外壳文件 |
 
-克隆仓库时带上固件子模块：
+开发者克隆一次即可取得魔杖、红外配件和训练工具的源码。
 
 ```bash
-git clone --recurse-submodules https://github.com/WuYuStar/MugglesWand-IR.git
+git clone https://github.com/WuYuStar/MugglesWand-IR.git
 ```
 
 魔杖和 C3 的源码使用 PlatformIO 构建。魔杖可通过网页升级匹配的应用固件；新 C3 首次烧录时必须同时写入引导程序和分区表，详见各固件目录说明。
