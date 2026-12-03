@@ -1,0 +1,149 @@
+/*
+    负责处理系统级事件，如获取系统信息、进入睡眠、重启、关机等。
+    通过事件总线(EventBus)接收来自其他模块的事件，并执行相应的操作。
+*/
+#include <Arduino.h>
+#include "Config.h"
+#include "Service.h"
+#include "BLE.h"
+#include "EventBus.h"
+#include "OTA.h"
+#include "AP.h"
+#include "Sleep.h"
+#include "HAL/HAL.h"
+#include <esp_system.h>
+#include "Model/ModelStore.h"
+#include "AP_Web.h"
+
+// 把 esp_reset_reason_t 枚举翻译成可读字符串。
+static const char *reset_reason_to_str(esp_reset_reason_t reason)
+{
+    switch (reason)
+    {
+    case ESP_RST_POWERON:
+        return "Power-on reset";
+    case ESP_RST_EXT:
+        return "External reset (pin)";
+    case ESP_RST_SW:
+        return "Software reset (esp_restart)";
+    case ESP_RST_PANIC:
+        return "Software reset due to exception/panic";
+    case ESP_RST_INT_WDT:
+        return "Interrupt watchdog";
+    case ESP_RST_TASK_WDT:
+        return "Task watchdog";
+    case ESP_RST_WDT:
+        return "Other watchdog";
+    case ESP_RST_DEEPSLEEP:
+        return "Wake from deep sleep";
+    case ESP_RST_BROWNOUT:
+        return "Brownout reset";
+    case ESP_RST_SDIO:
+        return "Reset by SDIO";
+    case ESP_RST_UNKNOWN:
+    default:
+        return "Unknown";
+    }
+}
+
+QueueHandle_t service_queue = NULL;
+
+static void system_service_task(void *param)
+{
+
+    SystemEvent event;
+
+    while (1)
+    {
+        if (xQueueReceive(service_queue, &event, portMAX_DELAY))
+        {
+            if(ModelStore::busy() && event.id!=EVENT_SYS_INFO)continue;
+            switch (event.id)
+            {
+            case EVENT_SYS_INFO:
+                DualSerial.printf("%s V%s\nBuild Time: %s\nCore Temperature: %d°C\nSystem Uptime: %d seconds\nBattery: %.2fV, %.1f%%, %s, %.1f%%/h\n",
+                                  PROJECT_NAME,
+                                  FIRMWARE_VER,
+                                  BUILD_TIME,
+                                  (int)temperatureRead(),
+                                  millis() / 1000,
+                                  HAL::MAX17048_getVoltage(),
+                                  HAL::MAX17048_getSOC(),
+                                  HAL::power_getChargeStatus() ? "Charging" : "Discharging",
+                                  HAL::MAX17048_getChangeRate());
+                break;
+
+            case EVENT_SYS_REBOOT:
+                DualSerial.println("Rebooting...");
+                HAL::ws2812_stop();
+                ESP.restart();
+                break;
+            case EVENT_SYS_SLEEP:
+                if(event.param1.i32==1&&(!HAL::ICM42670P_idle()||ap_web_has_clients()||OTA_active()))break;
+                if (!sleep_prepare()) {
+                    DualSerial.println("[SLEEP] ESP32 wake source setup failed; staying awake");
+                    break;
+                }
+                if (!HAL::ICM42670P_prepareSleep()) {
+                    DualSerial.println("[SLEEP] IMU wake setup failed; staying awake");
+                    break;
+                }
+                HAL::ws2812_stop();
+                sleep_enter();
+                break;
+
+            case EVENT_SYS_SHUTDOWN:
+                DualSerial.println("Shutting down...");
+                HAL::power_off();
+                break;
+
+            case EVENT_SYS_OTA:
+                OTA_begin();
+                break;
+
+            case EVENT_SYS_BLE:
+                ble_toggle();
+                break;
+            case EVENT_SYS_AP:
+                ap_toggle();
+                break;
+
+            case EVENT_SYS_ESPNOW:
+                espnow_toggle();
+                break;
+
+            case EVENT_SYS_DEBUG:
+                DualSerial.printf("[System] Reset reason: %s\n", reset_reason_to_str(esp_reset_reason())); // 打印系统重启原因
+                break;
+            default:
+                break;
+            }
+        }
+    }
+}
+
+/************ Init ************/
+bool service_init()
+{
+    service_queue = xQueueCreate(8, sizeof(SystemEvent));
+    EventBus::subscribe(EVENT_SYS_INFO, service_queue);
+    EventBus::subscribe(EVENT_SYS_REBOOT, service_queue);
+    EventBus::subscribe(EVENT_SYS_SLEEP, service_queue);
+    EventBus::subscribe(EVENT_SYS_SHUTDOWN, service_queue);
+    EventBus::subscribe(EVENT_SYS_OTA, service_queue);
+    EventBus::subscribe(EVENT_SYS_BLE, service_queue);
+    EventBus::subscribe(EVENT_SYS_AP, service_queue);
+    EventBus::subscribe(EVENT_SYS_ESPNOW, service_queue);
+    EventBus::subscribe(EVENT_SYS_DEBUG, service_queue);
+
+    if(!service_queue)return false;
+    xTaskCreatePinnedToCore(
+        system_service_task,
+        "system_service_task",
+        4096,
+        NULL,
+        3, // 优先级高于 console
+        NULL,
+        0);
+    return true;
+}
