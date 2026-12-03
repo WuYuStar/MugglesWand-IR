@@ -38,8 +38,9 @@ void handleGesture(int gesture_id, float confidence,uint32_t generation)
 {
     if (gesture_id<0 || gesture_id>=gesture_model_count()) return;
     const auto config=gesture_bindings_state();
-    const bool accepted=confidence>=0.6f;
-    ap_web_gesture_result(gesture_id,confidence,accepted,config.actions[gesture_id],config.effects[gesture_id]);
+    const int threshold = GestureTuning::active().scorePercent;
+    const bool accepted = confidence >= threshold / 100.0f;
+    ap_web_gesture_result(gesture_id,confidence,accepted,config.actions[gesture_id],config.effects[gesture_id],threshold);
     if (accepted) EventBus::publish(EVENT_GESTURE_TRIGGER,config.actions[gesture_id],config.effects[gesture_id],generation);
 }
 

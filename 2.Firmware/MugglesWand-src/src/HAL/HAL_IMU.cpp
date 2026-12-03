@@ -4,6 +4,7 @@
 #include "HAL.h"
 #include "HAL_ICM42670P.h"
 #include "Config.h"
+#include "Model/GestureTuning.h"
 #include "Model/gesture_buffer.h"
 #include <math.h>
 #include <atomic>
@@ -30,7 +31,7 @@ static std::atomic<bool> sampling{false};
 typedef enum
 {
     STATE_INIT = 0,           // 初始状态，寻找静止起点
-    STATE_STILL_DETECTED = 1, // 已检测到连续20个点静止
+    STATE_STILL_DETECTED = 1, // 已达到起笔前的停稳时间
     STATE_MOTION_START = 2,   // 运动开始，监测峰值特征
     STATE_VALID_GESTURE = 3,  // 已检测到有效峰值特征，等待收尾静止
     STATE_SUCCESS = 4         // 成功识别手势，返回状态4后重回0
@@ -40,9 +41,6 @@ static int8_t current_sta = -1; // 当前状态机状态
 
 // 阈值定义
 #define THRESHOLD_STILL 0.5f     // 静止状态的“0附近”阈值
-#define THRESHOLD_MOTION 2.0f    // 运动触发阈值
-#define THRESHOLD_PEAK_POS 2.0f  // 正峰值有效阈值
-#define THRESHOLD_PEAK_NEG -2.0f // 负峰值有效阈值
 
 // 辅助结构体：用于记录峰值
 typedef struct
@@ -52,7 +50,8 @@ typedef struct
 } Peak;
 
 // 状态机函数：输入当前点的gx, gy，返回当前状态, 若检测到过去100点是有效手势, 则返回一帧状态4
-int8_t detect_valid_gesture(float gx, float gy, bool reset=false)
+int8_t detect_valid_gesture(float gx, float gy, bool reset=false,
+                            GestureTuning::Settings settings=GestureTuning::defaults)
 {
     // 状态机内部状态及计数器
     static int8_t state = STATE_INIT;
@@ -78,6 +77,7 @@ int8_t detect_valid_gesture(float gx, float gy, bool reset=false)
         last_gx=last_gy=trend_gx=trend_gy=0;return STATE_INIT;
     }
 
+    const float motionThreshold = settings.motionTenths / 10.0f;
     switch (state)
     {
 
@@ -86,7 +86,7 @@ int8_t detect_valid_gesture(float gx, float gy, bool reset=false)
         if (fabsf(gx) < THRESHOLD_STILL && fabsf(gy) < THRESHOLD_STILL)
         {
             still_cnt++;
-            if (still_cnt >= 20)
+            if (still_cnt >= settings.startSamples)
             {
                 state = STATE_STILL_DETECTED; // 进入状态 1
                 // 准备进入状态2的初始化
@@ -98,14 +98,14 @@ int8_t detect_valid_gesture(float gx, float gy, bool reset=false)
         }
         else
         {
-            still_cnt = 0; // 必须是连续20个点
+            still_cnt = 0;
         }
         return state;
     }
 
     case STATE_STILL_DETECTED:
     { // ------ 状态 1：静止完成，等待触发 ------
-        if (fabsf(gx) > THRESHOLD_MOTION || fabsf(gy) > THRESHOLD_MOTION)
+        if (fabsf(gx) > motionThreshold || fabsf(gy) > motionThreshold)
         {
             state = STATE_MOTION_START; // 进入状态 2
             p2_point_cnt = 0;
@@ -131,7 +131,7 @@ int8_t detect_valid_gesture(float gx, float gy, bool reset=false)
         if (fabsf(gx) < THRESHOLD_STILL && fabsf(gy) < THRESHOLD_STILL)
         {
             still_cnt++;
-            if (still_cnt >= 20)
+            if (still_cnt >= settings.startSamples)
             {
                 state = STATE_STILL_DETECTED; // 进入状态 1
                 // 准备进入状态2的初始化
@@ -143,7 +143,7 @@ int8_t detect_valid_gesture(float gx, float gy, bool reset=false)
         }
         else
         {
-            still_cnt = 0; // 必须是连续20个点
+            still_cnt = 0;
         }
 
         // --- 简单的实时峰值提取算法 ---
@@ -200,8 +200,8 @@ int8_t detect_valid_gesture(float gx, float gy, bool reset=false)
         {
             float v1 = peaks_x[i].val;
             float v2 = peaks_x[i + 1].val;
-            if ((v1 >= THRESHOLD_PEAK_POS && v2 <= THRESHOLD_PEAK_NEG) ||
-                (v1 <= THRESHOLD_PEAK_NEG && v2 >= THRESHOLD_PEAK_POS))
+            if ((v1 >= motionThreshold && v2 <= -motionThreshold) ||
+                (v1 <= -motionThreshold && v2 >= motionThreshold))
             {
                 valid_pairs++;
             }
@@ -211,8 +211,8 @@ int8_t detect_valid_gesture(float gx, float gy, bool reset=false)
         {
             float v1 = peaks_y[i].val;
             float v2 = peaks_y[i + 1].val;
-            if ((v1 >= THRESHOLD_PEAK_POS && v2 <= THRESHOLD_PEAK_NEG) ||
-                (v1 <= THRESHOLD_PEAK_NEG && v2 >= THRESHOLD_PEAK_POS))
+            if ((v1 >= motionThreshold && v2 <= -motionThreshold) ||
+                (v1 <= -motionThreshold && v2 >= motionThreshold))
             {
                 valid_pairs++;
             }
@@ -245,7 +245,7 @@ int8_t detect_valid_gesture(float gx, float gy, bool reset=false)
         if (fabsf(gx) < THRESHOLD_STILL && fabsf(gy) < THRESHOLD_STILL)
         {
             still_cnt++;
-            if (still_cnt >= 10)
+            if (still_cnt >= settings.endSamples)
             {
                 // 成功识别手势！跳转到状态4，但根据需求，状态4执行完后要立刻回到状态0
                 // 为了让调用者能看到状态4，我们先返回4，下一次调用时或者直接在此处重置。
@@ -257,11 +257,11 @@ int8_t detect_valid_gesture(float gx, float gy, bool reset=false)
         }
         else
         {
-            still_cnt = 0; // 必须是连续的10个点
+            still_cnt = 0;
         }
 
-        // 如果到了100点还没有静止，则判定不是有效手势
-        if (p3_point_cnt >= 100)
+        // A longer confirmation must not reduce the allowable motion duration.
+        if (p3_point_cnt >= kWindowSize + settings.endSamples - GestureTuning::defaults.endSamples)
         {
             state = STATE_INIT;
             still_cnt = 0;
@@ -382,7 +382,14 @@ void event_cb(inv_imu_sensor_event_t *evt)
 
         if(!isfinite(valid_gx)||!isfinite(valid_gz))return;
         lastSampleMs=millis();++sampleCount;sampling.store(true);
-        current_sta = detect_valid_gesture(valid_gx, valid_gz); // 实时判断前100个点是否为有效数据
+        const int8_t mode = imu_data_mux;
+        const auto settings = mode == 2 ? GestureTuning::configured() : GestureTuning::defaults;
+        if (mode == 2 && GestureTuning::packed(settings) != GestureTuning::packed(GestureTuning::active())) {
+            imuGeneration = resetGestureBuffer();
+            detect_valid_gesture(0, 0, true);
+            GestureTuning::activate(settings);
+        }
+        current_sta = detect_valid_gesture(valid_gx, valid_gz, false, settings);
 
         static int8_t last_sta = -1; // 记录上一次的状态
         static int8_t last_mux = -1; // 记录上一次的 mux 模式
@@ -395,7 +402,7 @@ void event_cb(inv_imu_sensor_event_t *evt)
             EventBus::publish(EVENT_IMU_STATUS_CHANGED, current_sta, imu_data_mux);
         }
 
-        switch (imu_data_mux)
+        switch (mode)
         {
         case 1:
             // 实时输出模式，保持原样输出
@@ -403,7 +410,7 @@ void event_cb(inv_imu_sensor_event_t *evt)
             break;
         case 2:
             // 压入神经网络推理缓冲区
-            addSample(valid_gx, valid_gz, current_sta >= 4 ? 1 : 0);
+            addSample(valid_gx, valid_gz, current_sta >= 4, settings.endSamples);
             break;
         case 3:
             // 模拟鼠标模式：通过 EventBus 将 valid_gx/valid_gz 发送给 APP 层

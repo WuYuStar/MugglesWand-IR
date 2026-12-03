@@ -13,6 +13,6 @@ void ap_web_stop(void);
 void ap_web_print(const char *buffer, size_t length);
 
 // Explicit result/acceptance for beginner practice feedback (not rounded log parsing).
-void ap_web_gesture_result(int id, float confidence, bool accepted, int action, int effect);
+void ap_web_gesture_result(int id, float confidence, bool accepted, int action, int effect, int threshold);
 
 bool ap_web_has_clients();

@@ -62,6 +62,10 @@ select,input{max-width:100%;min-height:44px;border:1px solid var(--control);bord
 select,.ha-form input:not([type=checkbox]){width:100%}
 #led-count{width:auto;min-width:90px}
 input[type=file]{width:100%;overflow:hidden}
+.tuning-form fieldset{border:0;margin:0;padding:0;min-width:0}
+.tuning-form input[type=number]{width:7rem}
+.tuning-form .setting-row>div{flex:1}
+.tuning-form .small{margin:4px 0 0}
 .inline-label{display:flex;align-items:center;gap:8px;min-height:44px;margin:0}
 .inline-label input{min-height:auto;width:18px;height:18px}
 .ha-form fieldset{border:0;border-top:1px solid var(--line);padding:10px 0 0;margin:14px 0 0;min-width:0}
@@ -127,11 +131,25 @@ dialog::backdrop{background:#29282377}dialog .row{justify-content:flex-end;margi
 <div class="intro"><h1 id="settings-title" tabindex="-1">配置</h1></div>
 <div class="device-links">
 <a href="#gesture-settings"><span><strong>手势与灯效</strong><small id="settings-gestures">等待读取</small></span><span class="chevron" aria-hidden="true">›</span></a>
+<a href="#gesture-tuning"><span><strong>识别参数</strong><small>挥动灵敏度与判定门槛</small></span><span class="chevron" aria-hidden="true">›</span></a>
 <a href="#model-settings"><span><strong>更新手势模型</strong><small id="settings-model">等待读取</small></span><span class="chevron" aria-hidden="true">›</span></a>
 <a href="#ha-settings"><span><strong>Home Assistant</strong><small id="settings-ha">等待读取</small></span><span class="chevron" aria-hidden="true">›</span></a>
 <a href="#ir-settings"><span><strong>红外配件</strong><small id="settings-ir">等待读取</small></span><span class="chevron" aria-hidden="true">›</span></a>
 </div>
 <section class="panel"><div class="setting-row"><label for="led-count">灯珠数量</label><div class="row"><select id="led-count" disabled><option>35</option><option>36</option><option>37</option><option>38</option><option selected>39</option><option>40</option><option>41</option><option>42</option><option>43</option><option>44</option><option>45</option></select><button class="primary" id="led-save" data-device disabled>保存</button></div></div><p id="led-feedback" role="status"></p></section>
+</section>
+<section id="gesture-tuning" data-page data-parent="settings" aria-labelledby="gesture-tuning-title" hidden>
+<div class="intro"><a class="back-link" href="#settings">返回配置</a><h1 id="gesture-tuning-title" tabindex="-1">识别参数</h1></div>
+<form id="tuning-form" class="panel tuning-form">
+<fieldset id="tuning-fields" disabled>
+<div class="setting-row"><div><label for="tuning-score">模型分数门槛（%）</label><p class="small" id="tuning-score-help">越低越容易接受低分结果，也更容易误触。</p></div><input id="tuning-score" type="number" min="45" max="95" step="1" required aria-describedby="tuning-score-help"></div>
+<div class="setting-row"><div><label for="tuning-motion">挥动门槛（rad/s）</label><p class="small" id="tuning-motion-help">数值越低，越容易捕捉轻挥和慢挥。</p></div><input id="tuning-motion" type="number" min="1.4" max="3" step="0.1" required aria-describedby="tuning-motion-help"></div>
+<div class="setting-row"><div><label for="tuning-start">起笔前停稳（毫秒）</label><p class="small" id="tuning-start-help">动作开始前，魔杖需要保持稳定的时间。</p></div><input id="tuning-start" type="number" min="100" max="350" step="10" required aria-describedby="tuning-start-help"></div>
+<div class="setting-row"><div><label for="tuning-end">收笔后停稳（毫秒）</label><p class="small" id="tuning-end-help">设短一点，画完后会更快出结果。</p></div><input id="tuning-end" type="number" min="60" max="200" step="10" required aria-describedby="tuning-end-help"></div>
+</fieldset>
+<div class="row"><button id="tuning-save" class="primary" type="submit" disabled>保存到魔杖</button><button id="tuning-reset" type="button" disabled>恢复 6.4 默认值</button><a href="#learn">挥杖练习</a></div>
+<p id="tuning-feedback" role="status">等待读取参数…</p>
+</form>
 </section>
 <section id="ha-settings" data-page data-parent="settings" aria-labelledby="ha-settings-title" hidden>
 <div class="intro"><a class="back-link" href="#settings">返回配置</a><h1 id="ha-settings-title" tabindex="-1">Home Assistant</h1></div>
@@ -334,11 +352,65 @@ function send(command,message){if(!ws||ws.readyState!==WebSocket.OPEN||Date.now(
 $('led-count').onchange=()=>{ledDirty=Number($('led-count').value)!==ledCurrent;$('led-feedback').textContent='';$('led-save').disabled=!ledDirty||ledSaving};
 $('led-save').onclick=()=>{if(ledSaving||!ledDirty||!send('web:led-count '+$('led-count').value))return;ledSaving=true;$('led-save').disabled=true;$('led-feedback').textContent='正在保存…'};
 function renderLedCount(s){if(Number.isInteger(s.ledCount)&&s.ledCount>=35&&s.ledCount<=45){ledCurrent=s.ledCount;if(!ledDirty&&!ledSaving)$('led-count').value=String(s.ledCount)}$('led-count').disabled=!!s.modelUpdating;$('led-save').disabled=!!s.modelUpdating||!ledDirty||ledSaving}
-function connect(){clearTimeout(retryTimer);ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');ws.onopen=()=>{lastStatus=0;pending='';ws.send('web:status');ws.send('web:ir 64 0');clearInterval(statusTimer);statusTimer=setInterval(()=>{if(ws.readyState!==WebSocket.OPEN)return;if(Date.now()-lastStatus>10000){ws.close();return}ws.send('web:status');ws.send('web:ir 64 0')},3000)};ws.onmessage=e=>{try{const data=JSON.parse(e.data);if(data.type==='busy'){toast(data.message);return}if(data.type==='ir'){if(!data.ok)toast('红外指令未发送，请检查红外配件');return}if(data.type==='irPair'){if(!data.ok)toast('连接设置失败，请重新搜索');return}if(data.type==='effect'){if(previewFeedback)previewFeedback.textContent=data.ok?'已发送灯效预览':data.message;return}if(data.type==='bindings'){bindingSaving=false;clearTimeout(bindingTimer);if(data.ok){bindingDirty=false;bindingDraft=null;bindingEffectsDraft=null} $('binding-feedback').textContent=data.message;toast(data.message);ws.send('web:status');return}if(data.type==='ledCount'){ledSaving=false;if(data.ok){ledCurrent=data.count;ledDirty=false;$('led-count').value=String(data.count)}$('led-feedback').textContent=data.ok?'已保存，立即生效':'保存失败，请重试';$('led-save').disabled=!ledDirty;ws.send('web:status');return}if(data.type==='recognition'){showRecognition(data);return}if(data.type==='haConfig'||data.type==='haTest'){haReply(data);return}if(data.type==='status'){if(!lastStatus&&!$('model-settings').hidden)readModelInfo();lastStatus=Date.now();expectedDisconnect='';online(true);renderStatus(data);return}}catch(_){}appendLog(String(e.data))};ws.onclose=()=>{clearInterval(statusTimer);online(false);retryTimer=setTimeout(connect,3000)};ws.onerror=()=>ws.close()}
+const tuningInputs=[['tuning-score',1],['tuning-motion',0.1],['tuning-start',10],['tuning-end',10]];
+let tuningSaved=null,tuningDefaults=null,tuningEdited=false,tuningSaving=false,tuningBlocked=true,tuningTimer;
+function tuningValues(){return tuningInputs.map(([id,factor])=>Math.round($(id).valueAsNumber/factor))}
+function fillTuning(values){tuningInputs.forEach(([id,factor],i)=>{$(id).value=factor===0.1?(values[i]*factor).toFixed(1):values[i]*factor})}
+function tuningControls(){
+ const enabled=!!tuningSaved&&!tuningBlocked&&!tuningSaving&&ws?.readyState===WebSocket.OPEN&&Date.now()-lastStatus<=10000;
+ $('tuning-fields').disabled=!enabled;
+ $('tuning-save').disabled=!enabled||!$('tuning-form').checkValidity()||JSON.stringify(tuningValues())===JSON.stringify(tuningSaved);
+ $('tuning-reset').disabled=!enabled||!tuningDefaults;
+}
+function renderTuning(s){
+ if(!Array.isArray(s.gestureTuning)){tuningSaved=null;tuningControls();return}
+ const first=!tuningSaved;
+ tuningSaved=s.gestureTuning;
+ tuningDefaults=s.gestureTuningDefaults;
+ tuningBlocked=!!s.modelUpdating;
+ if(!tuningEdited&&!tuningSaving)fillTuning(tuningSaved);
+ if(first)$('tuning-feedback').textContent='已读取魔杖当前参数。';
+ tuningControls();
+}
+function tuningReply(result){
+ clearTimeout(tuningTimer);
+ tuningSaving=false;
+ if(result.ok){
+  tuningEdited=false;
+  tuningSaved=result.values;
+  fillTuning(tuningSaved);
+ }
+ $('tuning-feedback').textContent=result.message;
+ tuningControls();
+}
+$('tuning-form').oninput=()=>{tuningEdited=true;$('tuning-feedback').textContent='保存后，调整会用于下一次挥杖。';tuningControls()};
+$('tuning-reset').onclick=()=>{
+ if(!tuningDefaults)return;
+ fillTuning(tuningDefaults);
+ tuningEdited=true;
+ $('tuning-feedback').textContent='已填入默认值，点保存后生效。';
+ tuningControls();
+};
+$('tuning-form').onsubmit=event=>{
+ event.preventDefault();
+ if($('tuning-save').disabled||!$('tuning-form').reportValidity())return;
+ if(!send('web:gesture-tuning '+tuningValues().join(' ')))return;
+ tuningSaving=true;
+ $('tuning-feedback').textContent='正在保存…';
+ tuningControls();
+ tuningTimer=setTimeout(()=>{
+  tuningSaving=false;
+  $('tuning-feedback').textContent='没有收到保存确认，正在重新读取。';
+  send('web:status');
+  tuningControls();
+ },5000);
+};
+function connect(){clearTimeout(retryTimer);ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');ws.onopen=()=>{lastStatus=0;pending='';ws.send('web:status');ws.send('web:ir 64 0');clearInterval(statusTimer);statusTimer=setInterval(()=>{if(ws.readyState!==WebSocket.OPEN)return;if(Date.now()-lastStatus>10000){ws.close();return}ws.send('web:status');ws.send('web:ir 64 0')},3000)};ws.onmessage=e=>{try{const data=JSON.parse(e.data);if(data.type==='busy'){toast(data.message);return}if(data.type==='ir'){if(!data.ok)toast('红外指令未发送，请检查红外配件');return}if(data.type==='irPair'){if(!data.ok)toast('连接设置失败，请重新搜索');return}if(data.type==='effect'){if(previewFeedback)previewFeedback.textContent=data.ok?'已发送灯效预览':data.message;return}if(data.type==='bindings'){bindingSaving=false;clearTimeout(bindingTimer);if(data.ok){bindingDirty=false;bindingDraft=null;bindingEffectsDraft=null} $('binding-feedback').textContent=data.message;toast(data.message);ws.send('web:status');return}if(data.type==='ledCount'){ledSaving=false;if(data.ok){ledCurrent=data.count;ledDirty=false;$('led-count').value=String(data.count)}$('led-feedback').textContent=data.ok?'已保存，立即生效':'保存失败，请重试';$('led-save').disabled=!ledDirty;ws.send('web:status');return}if(data.type==='gestureTuning'){tuningReply(data);return}if(data.type==='recognition'){showRecognition(data);return}if(data.type==='haConfig'||data.type==='haTest'){haReply(data);return}if(data.type==='status'){if(!lastStatus&&!$('model-settings').hidden)readModelInfo();lastStatus=Date.now();expectedDisconnect='';online(true);renderStatus(data);return}}catch(_){}appendLog(String(e.data))};ws.onclose=()=>{clearInterval(statusTimer);clearTimeout(tuningTimer);tuningSaving=false;online(false);tuningControls();retryTimer=setTimeout(connect,3000)};ws.onerror=()=>ws.close()}
 function renderStatus(s){
  renderIr(s.irSlots,s.irLink,s.receiverConflict,s.receiver);
  renderHa(s);
  renderLedCount(s);
+ renderTuning(s);
  $('imu-model').textContent=s.imuModel||'未检测到';
  $('sleep-action').disabled=s.motionWake===false;
  $('sleep-note').hidden=s.motionWake!==false;
@@ -373,7 +445,24 @@ function syncPractice(s){if(practiceCatalog!==s.gestureProfile){practiceCatalog=
   return button;
  }));
  }updatePracticeTargets();$('practice-target').disabled=!!s.modelUpdating;$('guide-action').textContent='练习时先选择当前模型中的手势。识别后，以你在“手势设置”保存的功能和灯效为准。'}
-function showRecognition(result){if(!practice)return;clearTimeout(practiceTimer);const id=result.id;const label=bindingState?.gestureLabels[id]||names[id]||'未知手势';$('practice-title').textContent=(result.accepted?'识别到：':'未达到门槛，候选：')+label;const action=Number.isInteger(result.action)?result.action:bindingState?.bindings[id];$('practice-detail').textContent=!result.accepted?'先停稳，再在约1秒内画完，然后停稳。':action===-1?(result.effect>0?'已识别 · 灯效：'+(bindingState?.lightEffects.find(f=>f.id===result.effect)?.name||'自定义灯效'):'这个手势设为“不执行功能”，已识别，不执行动作。'):'对应功能：'+(names[action]||'未知')+(result.effect>0?' · 灯效：'+(bindingState?.lightEffects.find(f=>f.id===result.effect)?.name||'自定义灯效'):'')+'。请观察设备实际效果。'}
+function showRecognition(result){
+ if(!practice)return;
+ clearTimeout(practiceTimer);
+ const id=result.id;
+ const label=bindingState?.gestureLabels[id]||names[id]||'未知手势';
+ $('practice-title').textContent=(result.accepted?'识别到：':'未达到门槛，候选：')+label;
+ const action=Number.isInteger(result.action)?result.action:bindingState?.bindings[id];
+ const effect=result.effect>0?(bindingState?.lightEffects.find(f=>f.id===result.effect)?.name||'自定义灯效'):'';
+ const score=Number.isFinite(result.confidence)&&Number.isInteger(result.threshold)?
+     '分数 '+(result.confidence*100).toFixed(2)+'% · 门槛 '+result.threshold+'%。':'';
+ if(!result.accepted){
+  $('practice-detail').textContent=score||'先停稳，再在约1秒内画完，然后停稳。';
+ }else if(action===-1){
+  $('practice-detail').textContent=(effect?'灯效：'+effect+'。':'这个手势还没有绑定功能或灯效。')+score;
+ }else{
+  $('practice-detail').textContent='对应功能：'+(names[action]||'未知')+(effect?' · 灯效：'+effect:'')+'。'+score;
+ }
+}
 function bindingControls(){ $('save-bindings').hidden=$('reload-bindings').hidden=!bindingDirty&&!bindingSaving;const connected=ws?.readyState===WebSocket.OPEN&&Date.now()-lastStatus<=10000&&!bindingState?.modelUpdating;document.querySelectorAll('#gesture-mapping select').forEach(s=>s.disabled=!connected||bindingSaving||!bindingState?.bindingsWritable);document.querySelectorAll('.binding-preview').forEach((b,i)=>b.disabled=!connected||bindingSaving||!bindingEffectsDraft||bindingEffectsDraft[i]<=0);$('save-bindings').disabled=!connected||bindingSaving||!bindingDirty||!bindingState?.bindingsWritable;$('reload-bindings').disabled=!connected||bindingSaving||!bindingState;}
 function bindingChanged(){updateBindingSummaries();bindingDirty=JSON.stringify(bindingDraft)!==JSON.stringify(bindingState.bindings)||JSON.stringify(bindingEffectsDraft)!==JSON.stringify(bindingState.gestureEffects);$('binding-feedback').textContent=bindingDirty?'有未保存的修改':'没有未保存的修改';bindingControls()}
 function updateBindingSummaries(){
@@ -429,7 +518,7 @@ function drawChart(id,index,range){const canvas=$(id),width=canvas.clientWidth,h
 window.addEventListener('resize',scheduleCharts);
 function endPractice(restore){practice=false;clearTimeout(practiceTimer);$('practice-start').hidden=false;$('practice-end').hidden=true;if(restore)send('back','练习已结束，正在恢复手势识别');$('practice-title').textContent=restore?'练习已结束':'等待练习';$('practice-detail').textContent='停稳 → 挥杖 → 停稳。识别成功会执行已绑定的动作。'}
 document.querySelectorAll('[data-cmd]').forEach(button=>button.addEventListener('click',()=>send(button.dataset.cmd,button.dataset.message)));
-$('practice-start').onclick=()=>{if(!send('back','正在切换到手势识别，停稳后开始练习'))return;practice=true;$('practice-start').hidden=true;$('practice-end').hidden=false;$('practice-title').textContent='试着'+practiceTargetPhrase();$('practice-detail').textContent='正在等待实际识别结果，动作前后都要停稳。';clearTimeout(practiceTimer);practiceTimer=setTimeout(()=>{if(practice){$('practice-title').textContent='还没收到识别结果';$('practice-detail').textContent='确认魔杖已连接，缩短动作时间，并在画完后停稳。'}},12000)};
+$('practice-start').onclick=()=>{if(!send('back','正在切换到手势识别，停稳后开始练习'))return;practice=true;$('practice-start').hidden=true;$('practice-end').hidden=false;$('practice-title').textContent='试着'+practiceTargetPhrase();$('practice-detail').textContent='正在等待实际识别结果，动作前后都要停稳。';clearTimeout(practiceTimer);practiceTimer=setTimeout(()=>{if(practice){$('practice-title').textContent='还没收到识别结果';$('practice-detail').textContent='先在动作前后停稳。轻挥总是没结果时，可以下调挥动门槛。'}},12000)};
 $('practice-end').onclick=()=>endPractice(true);
 $('apply-pattern').onclick=()=>{if(!$('pattern').value){toast('图案尚未读取，请等魔杖连接后重试');return}if(send('pov '+$('pattern').value+' '+($('reverse').checked?1:0),'已请求设置图案；进入光绘模式并挥动即可体验'))$('pattern-feedback').textContent='已发送设置：'+$('pattern').selectedOptions[0].textContent+'。点击「进入光绘」后挥动魔杖。'};
 const actions={reboot:['重新启动魔杖？','网页会暂时断开。魔杖重新启动后，连接它的 Wi-Fi 即可继续。','正在重新启动，请稍后重连'],sleep:['让魔杖休息一会？','网页会断开。短按底部按键可唤醒，随后可能需要重新连接 Wi-Fi。','魔杖已请求休眠，短按底部按键后重连'],shutdown:['关闭魔杖？','灯光和无线连接都会关闭。下次单击底部按键即可开机。','已请求关机，单击底部按键可开机'],ap:['关闭魔杖 Wi-Fi？','当前网页会断开。需要再次使用网页时，重启魔杖即可恢复热点。','已请求关闭 Wi-Fi，重启可恢复'],ota:['进入固件升级？','当前指令页会断开。请保持供电，重连魔杖 Wi-Fi 后打开升级页，选择匹配的应用固件 .bin 文件上传。','已请求升级模式，请重连 Wi-Fi 并打开升级页']};

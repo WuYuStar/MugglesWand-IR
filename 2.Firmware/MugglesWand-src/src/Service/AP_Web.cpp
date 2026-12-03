@@ -11,6 +11,7 @@
 #include "Service/GestureBindings.h"
 #include "Service/GestureEffects.h"
 #include "Model/ModelStore.h"
+#include "Model/GestureTuning.h"
 #include "Model/gesture_inference.h"
 #include "ModelHttp.h"
 #include "HomeAssistant.h"
@@ -71,6 +72,14 @@ static bool localWebSocket(AsyncWebServerRequest *request)
     return !origin || origin->value() == ("http://" + WiFi.softAPIP().toString());
 }
 
+static String gestureTuningJson(GestureTuning::Settings settings)
+{
+    char fields[24];
+    snprintf(fields, sizeof(fields), "[%u,%u,%u,%u]", unsigned(settings.scorePercent),
+             unsigned(settings.motionTenths), unsigned(settings.startSamples), unsigned(settings.endSamples));
+    return fields;
+}
+
 static void sendWebStatus(AsyncWebSocketClient *client)
 {
     // Only read cached state here: no I2C transactions in AsyncTCP callbacks.
@@ -89,6 +98,8 @@ static void sendWebStatus(AsyncWebSocketClient *client)
     message += ",\"charging\":";
     message += HAL::power_getChargeStatus() ? "true" : "false";
     message += ",\"ledCount\":" + String(HAL::ws2812_count());
+    message += ",\"gestureTuning\":" + gestureTuningJson(GestureTuning::configured());
+    message += ",\"gestureTuningDefaults\":" + gestureTuningJson(GestureTuning::defaults);
     message += ",\"receiver\":";
     message += espnow_is_running() ? "true" : "false";
     message += ",\"receiverConflict\":";
@@ -198,6 +209,17 @@ static void onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client,
             cmd[len] = '\0';
             if (strcmp(cmd, "web:status") == 0)
                 sendWebStatus(client);
+            else if (strncmp(cmd, "web:gesture-tuning ", 19) == 0) {
+                GestureTuning::Settings settings{};
+                const bool valid = GestureTuning::parse(cmd + 19, settings);
+                const bool saved = valid && !ModelStore::busy() && GestureTuning::save(settings);
+                const char *message = saved ? "已保存，断电后保留。" :
+                    !valid ? "参数超出范围，请检查后重试。" :
+                    ModelStore::busy() ? "正在更新模型，请稍后再保存。" : "保存失败，请重试。";
+                client->text(String("{\"type\":\"gestureTuning\",\"ok\":") + (saved ? "true" : "false") +
+                             ",\"values\":" + gestureTuningJson(GestureTuning::configured()) +
+                             ",\"message\":" + jsonString(message) + "}");
+            }
             else if(ModelStore::busy())client->text("{\"type\":\"busy\",\"message\":\"正在更新模型，请稍后再操作\"}");
             else if (strncmp(cmd, "web:led-count ", 14) == 0) {
                 const bool parsed = len == 16 && cmd[14] >= '0' && cmd[14] <= '9' && cmd[15] >= '0' && cmd[15] <= '9';
@@ -322,13 +344,13 @@ void ap_web_print(const char *buffer, size_t length)
     webSocket.textAll(buffer, length);
 }
 
-void ap_web_gesture_result(int id, float confidence, bool accepted, int action, int effect)
+void ap_web_gesture_result(int id, float confidence, bool accepted, int action, int effect, int threshold)
 {
     if (!webRunning) return;
     char message[192];
     snprintf(message, sizeof(message),
-             "{\"type\":\"recognition\",\"id\":%d,\"action\":%d,\"effect\":%d,\"confidence\":%.4f,\"accepted\":%s}",
-             id, action, effect, confidence, accepted ? "true" : "false");
+             "{\"type\":\"recognition\",\"id\":%d,\"action\":%d,\"effect\":%d,\"confidence\":%.4f,\"accepted\":%s,\"threshold\":%d}",
+             id, action, effect, confidence, accepted ? "true" : "false", threshold);
     webSocket.textAll(message);
 }
 

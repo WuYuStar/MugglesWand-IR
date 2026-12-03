@@ -14,12 +14,13 @@ args = parser.parse_args()
 args.output.mkdir(parents=True, exist_ok=True)
 source = Path(__file__).resolve().parents[1] / 'src/Service/WebPage.h'
 html = source.read_text().split('R"raw(\n', 1)[1].rsplit(')raw";', 1)[0]
-status = dict(type='status', version='6.4', ssid="Muggles' Wand", password='12345678',
+status = dict(type='status', version='6.4-tune1', ssid="Muggles' Wand", password='12345678',
               bleName="Muggles' Wand", mode=2, bleEnabled=True, bleConnected=False,
               imuModel='ICM-42607-P', motionWake=False,
               charging=False, receiver=True, ledCount=39, patterns=['MugglesWand', 'Star', 'Rainbow'],
               gestureProfile='letters-v1', gestureProfileTitle='字母手势模型',
               gestureLabels=['a', 'e', 'n', 'o', 'p', 's', '8', '∞'],
+              gestureTuning=[60,20,20,10], gestureTuningDefaults=[60,20,20,10],
               bindings=[5,4,-1,-1,6,-1,-1,-1], gestureEffects=[-1]*8, lightEffects=[],
               bindingRevision=1, bindingsWritable=True,
               irSlots=[dict(state=1 if i == 0 else 0, online=False,
@@ -46,6 +47,10 @@ def device(socket):
             status['ledCount'] = count
             socket.send(json.dumps(dict(type='ledCount', ok=True, count=count)))
             socket.send(json.dumps(status))
+        elif command.startswith('web:gesture-tuning '):
+            values = [int(field) for field in command.split()[1:]]
+            status['gestureTuning'] = values
+            socket.send(json.dumps(dict(type='gestureTuning', ok=True, values=values, message='已保存，断电后保留。')))
         elif command.startswith('web:ir-pair '):
             assert command == 'web:ir-pair 80:53:E0:05:EB:C8'
             status['irLink'].update(paired='80:53:E0:05:EB:C8', candidate=None, online=True)
@@ -115,6 +120,33 @@ with sync_playwright() as p:
     page.locator('#settings').screenshot(path=str(args.output / 'readme-settings.png'))
     assert page.locator('#control').is_hidden()
     assert page.get_by_role('link', name='手势与灯效').is_visible()
+    page.get_by_role('link', name='识别参数').click()
+    page.locator('#gesture-tuning').wait_for()
+    assert page.locator('#tuning-score').input_value() == '60'
+    assert page.locator('#tuning-motion').input_value() == '2.0'
+    assert page.locator('#tuning-start').input_value() == '200'
+    assert page.locator('#tuning-end').input_value() == '100'
+    page.locator('#tuning-motion').fill('1.2')
+    assert page.locator('#tuning-save').is_disabled()
+    for setting, value in [('score','55'),('motion','1.8'),('start','160'),('end','80')]:
+        page.locator('#tuning-'+setting).fill(value)
+    sockets[-1].send(json.dumps(status))
+    assert page.locator('#tuning-motion').input_value() == '1.8'
+    page.locator('#tuning-save').click()
+    page.get_by_text('已保存，断电后保留。', exact=True).wait_for()
+    assert 'web:gesture-tuning 55 18 16 8' in commands
+    page.reload()
+    page.wait_for_function("document.querySelector('#tuning-score').value === '55'")
+    assert page.locator('#tuning-save').is_disabled()
+    page.locator('#tuning-reset').click()
+    assert status['gestureTuning'] == [55,18,16,8]
+    assert page.locator('#tuning-score').input_value() == '60'
+    page.locator('#tuning-save').click()
+    page.wait_for_function("document.querySelector('#tuning-save').disabled")
+    page.get_by_text('已保存，断电后保留。', exact=True).wait_for()
+    assert 'web:gesture-tuning 60 20 20 10' in commands
+    page.locator('#gesture-tuning').screenshot(path=str(args.output / 'gesture-tuning.png'))
+    page.get_by_role('link', name='返回配置').click()
     page.get_by_role('link', name='红外配件').click()
     page.locator('#ir-pair').click()
     page.get_by_text('已连接到 80:53:E0:05:EB:C8').wait_for()
@@ -203,10 +235,12 @@ with sync_playwright() as p:
     page.locator('#learn').wait_for()
     page.locator('#practice-start').click()
     # Near-threshold rejection must remain a rejection, even if rounded logs say P:0.60.
-    sockets[-1].send(json.dumps(dict(type='recognition', id=5, action=5, confidence=0.5996, accepted=False)))
+    sockets[-1].send(json.dumps(dict(type='recognition', id=5, action=5, confidence=0.5996, threshold=60, accepted=False)))
     page.get_by_text('未达到门槛，候选：s', exact=True).wait_for()
-    sockets[-1].send(json.dumps(dict(type='recognition', id=5, action=5, confidence=0.89, accepted=True)))
+    page.get_by_text('分数 59.96% · 门槛 60%。', exact=True).wait_for()
+    sockets[-1].send(json.dumps(dict(type='recognition', id=5, action=-1, effect=-1, confidence=0.89, threshold=60, accepted=True)))
     page.get_by_text('识别到：s', exact=True).wait_for()
+    page.get_by_text('这个手势还没有绑定功能或灯效。', exact=False).wait_for()
     page.locator('#practice-end').click()
     page.get_by_role('link', name='设备', exact=True).click()
     page.locator('#device').wait_for()
@@ -270,16 +304,19 @@ with sync_playwright() as p:
             page.locator('#'+section).wait_for()
             assert page.locator('[data-page]:visible').count() == 1
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (width, section)
+            if width == 390 and section == 'gesture-tuning':
+                page.screenshot(path=str(args.output / 'gesture-tuning-mobile.png'), full_page=True)
         page.get_by_role('link', name='发送指令', exact=True).click()
         page.locator('#control').wait_for()
         assert page.get_by_role('button', name='切换照明').bounding_box()['y'] < 600
         if width == 390:
             page.screenshot(path=str(args.output / 'mobile.png'), full_page=True)
-    assert len(sockets) == 2  # Navigation keeps one socket, including after reconnect.
+    assert len(sockets) == 3  # Initial load, explicit reload, and one reconnect.
     # Confirm disconnected UI has no active device controls.
     page.unroute_web_socket('ws://wand.test/ws', device) if hasattr(page, 'unroute_web_socket') else None
     sockets[-1].close()
     page.wait_for_function("document.querySelector('[data-cmd=\"gesture 5\"]').disabled")
+    assert page.locator('#tuning-save').is_disabled()
     assert page.locator('#offline').is_visible()
     assert not errors, errors
     preview = args.output / 'preview.html'

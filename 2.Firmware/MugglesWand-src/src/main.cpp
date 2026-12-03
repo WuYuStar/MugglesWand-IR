@@ -8,6 +8,7 @@
 #include "Service/IrLink.h"
 #include "Service/HomeAssistant.h"
 #include "Model/ModelStore.h"
+#include "Model/GestureTuning.h"
 
 #include "HAL/HAL.h"
 
@@ -49,6 +50,7 @@ void setup()
   // 系统服务初始化
   EventBus::init();
   ModelStore::init();
+  GestureTuning::init();
   ha_init();
   console_init();
   service_init();

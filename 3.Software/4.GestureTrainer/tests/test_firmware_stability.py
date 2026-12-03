@@ -68,13 +68,69 @@ int main(){
  auto old=epoch;
  for(int i=100;i<200;++i)addSample(i,-i,i==199);
  assert(out[0]==0&&out[198]==99);assert(gestureBufferCurrent(old));
+ assert(gestureBufferReady());
  resetGestureBuffer();assert(!gestureBufferReady());assert(!gestureBufferCurrent(old));assert(!acquireBuffer(out,epoch));
  addSample(NAN,1,true);assert(g_gesture_buffer.total_samples==0);
+ for(int i=0;i<96;++i)addSample(i,-i,i==95,6);
+ assert(acquireBuffer(out,epoch));
+ for(int i=0;i<96;++i)assert(out[2*i]==i&&out[2*i+1]==-i);
+ for(int i=192;i<200;++i)assert(out[i]==0);
+ resetGestureBuffer();
+ for(int i=0;i<225;++i)addSample(i,-i,i==224,20);
+ assert(acquireBuffer(out,epoch));
+ for(int i=0;i<100;++i)assert(out[2*i]==(115+i)&&out[2*i+1]==-(115+i));
  std::thread writer([]{for(int k=0;k<10000;++k)addSample(k,-k,true);});
  for(int i=0;i<10000;++i)if(acquireBuffer(out,epoch))for(int n=0;n<200;n+=2)assert(out[n]==-out[n+1]);
  writer.join();delete g_gesture_buffer.mutex;
 }
 ''',('Model/gesture_buffer.cpp',))
+
+    def test_tuning_persistence_and_validation(self):
+        self.native({'Preferences.h':r'''
+#pragma once
+#include <cstddef>
+#include <cstdint>
+struct Preferences {
+ static inline uint32_t stored=0;
+ static inline bool failWrite=false;
+ static inline int writes=0;
+ bool begin(const char *,bool){return true;}
+ uint32_t getUInt(const char *,uint32_t fallback){return stored?stored:fallback;}
+ size_t putUInt(const char *,uint32_t value){
+  if(failWrite)return 0;
+  stored=value;++writes;return sizeof(value);
+ }
+ void end(){}
+};
+'''},r'''
+#include "Model/GestureTuning.h"
+#include "Preferences.h"
+#include <cassert>
+#include <initializer_list>
+using namespace GestureTuning;
+int main(){
+ init();
+ assert(packed(configured())==packed(defaults));
+ Settings values{};
+ for(const char *invalid:{"","55 18 10","44 18 10 8","60 13 20 10","60 20 9 10",
+                          "60 20 20 21","60 20 20 10 extra","60 20 +20 10","9999 20 20 10"}){
+  assert(!parse(invalid,values));
+ }
+ assert(parse("55 18 16 8",values));
+ assert(save(values)&&Preferences::writes==1&&Preferences::stored==packed(values));
+ assert(save(values)&&Preferences::writes==1);
+ assert(packed(active())==packed(defaults));
+ activate(configured());
+ assert(packed(active())==packed(values));
+ Preferences::failWrite=true;
+ assert(!save(defaults)&&packed(configured())==packed(values));
+ Preferences::failWrite=false;
+ assert(save(defaults)&&Preferences::writes==2);
+ Preferences::stored=packed(values);
+ init();
+ assert(packed(configured())==packed(values));
+}
+''',('Model/GestureTuning.cpp',))
 
     def test_old_lamp_destructor_cannot_disable_new_lamp(self):
         self.native({'Arduino.h':'#pragma once\n#include <stdint.h>\ninline uint32_t millis(){return 0;}\ninline uint16_t random16(int){return 0;}\ninline uint8_t random8(int,int){return 200;}\n',
@@ -202,7 +258,7 @@ struct EventBus{
 };
 struct Log{template<class T>void println(T){}void print(const char*){}template<class...T>void printf(const char*,T...){}};inline Log DualSerial;
 ''',
-        'Model/gesture_buffer.h':'#pragma once\nextern int resets;inline uint32_t resetGestureBuffer(){return ++resets;}inline void addSample(float,float,bool){}\n',
+        'Model/gesture_buffer.h':'#pragma once\nconstexpr int kWindowSize=100;extern int resets;inline uint32_t resetGestureBuffer(){return ++resets;}inline void addSample(float,float,bool,int){}\n',
         'HAL/WS2812_Animation/AnimStatus.hpp':'#pragma once\nstruct AnimStatus{AnimStatus(const volatile int8_t&){}};\n',
         }
         self.native(files,r'''
@@ -213,6 +269,12 @@ struct Log{template<class T>void println(T){}void print(const char*){}template<c
 uint32_t clockMs=0;bool emitSample=true,queuedSleep=false,queueAcceptsSleep=true,processOnDelay=true;
 bool motionPinLow=false;
 int readCalls=0,startCalls=0,startError=0,wakeCalls=0,wakeError=0,resets=0,selects=0;
+namespace GestureTuning {
+Settings requested=defaults, applied=defaults;
+Settings configured(){return requested;}
+Settings active(){return applied;}
+void activate(Settings settings){applied=settings;}
+}
 struct Done{};
 void *xQueueSelectFromSet(void*,unsigned wait){
  assert(wait==(IMU.model()==ICM42670::Model::Sensor42607P?10:50));
@@ -258,6 +320,16 @@ int main(){
  assert(wakeCalls==3&&HAL::ICM42670P_getDataMux()==3);
  processOnDelay=true;wakeError=0;
  assert(HAL::ICM42670P_prepareSleep()&&wakeCalls==4&&HAL::ICM42670P_getDataMux()==-1);
+ HAL::ICM42670P_start(1);
+ GestureTuning::requested={55,18,16,8};
+ event_cb(&e);
+ assert(GestureTuning::active().scorePercent==60);
+ HAL::ICM42670P_start(2);
+ int beforeTuning=resets;
+ event_cb(&e);
+ assert(resets==beforeTuning+1&&GestureTuning::active().endSamples==8);
+ event_cb(&e);
+ assert(resets==beforeTuning+1);
 }
 ''')
 
