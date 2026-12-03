@@ -14,7 +14,7 @@ args = parser.parse_args()
 args.output.mkdir(parents=True, exist_ok=True)
 source = Path(__file__).resolve().parents[1] / 'src/Service/WebPage.h'
 html = source.read_text().split('R"raw(\n', 1)[1].rsplit(')raw";', 1)[0]
-status = dict(type='status', version='6.4-tune2', ssid="Muggles' Wand", password='12345678',
+status = dict(type='status', version='6.4.2', ssid="Muggles' Wand", password='12345678',
               bleName="Muggles' Wand", mode=2, bleEnabled=True, bleConnected=False,
               imuModel='ICM-42607-P', motionWake=False,
               charging=False, receiver=True, ledCount=39, patterns=['MugglesWand', 'Star', 'Rainbow'],
