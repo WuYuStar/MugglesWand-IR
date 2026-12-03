@@ -2,7 +2,7 @@
 
 // Project Information
 #define PROJECT_NAME "Muggles' Wand" // 项目名称
-#define FIRMWARE_VER "6.4-tune1"
+#define FIRMWARE_VER "6.4-tune2"
 #define BUILD_TIME __DATE__ "  " __TIME__
 
 // AP

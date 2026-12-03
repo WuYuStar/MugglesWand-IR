@@ -14,7 +14,7 @@ args = parser.parse_args()
 args.output.mkdir(parents=True, exist_ok=True)
 source = Path(__file__).resolve().parents[1] / 'src/Service/WebPage.h'
 html = source.read_text().split('R"raw(\n', 1)[1].rsplit(')raw";', 1)[0]
-status = dict(type='status', version='6.4-tune1', ssid="Muggles' Wand", password='12345678',
+status = dict(type='status', version='6.4-tune2', ssid="Muggles' Wand", password='12345678',
               bleName="Muggles' Wand", mode=2, bleEnabled=True, bleConnected=False,
               imuModel='ICM-42607-P', motionWake=False,
               charging=False, receiver=True, ledCount=39, patterns=['MugglesWand', 'Star', 'Rainbow'],
@@ -122,6 +122,8 @@ with sync_playwright() as p:
     assert page.get_by_role('link', name='手势与灯效').is_visible()
     page.get_by_role('link', name='识别参数').click()
     page.locator('#gesture-tuning').wait_for()
+    latest = page.locator('#latest-recognition-metrics')
+    assert latest.is_hidden()
     assert page.locator('#tuning-score').input_value() == '60'
     assert page.locator('#tuning-motion').input_value() == '2.0'
     assert page.locator('#tuning-start').input_value() == '200'
@@ -130,11 +132,18 @@ with sync_playwright() as p:
     assert page.locator('#tuning-save').is_disabled()
     for setting, value in [('score','55'),('motion','1.8'),('start','160'),('end','80')]:
         page.locator('#tuning-'+setting).fill(value)
+    sockets[-1].send(json.dumps(dict(type='recognition', id=5, action=-1, effect=-1,
+                                     confidence=0.6836, threshold=60, accepted=True)))
+    page.locator('#gesture-tuning').get_by_text('识别到：s', exact=True).wait_for()
+    assert latest.locator('[data-confidence]').inner_text() == '68.36%'
+    assert latest.locator('[data-threshold]').inner_text() == '60%'
+    assert latest.locator('[data-difference]').inner_text() == '+8.36 点'
     sockets[-1].send(json.dumps(status))
     assert page.locator('#tuning-motion').input_value() == '1.8'
     page.locator('#tuning-save').click()
     page.get_by_text('已保存，断电后保留。', exact=True).wait_for()
     assert 'web:gesture-tuning 55 18 16 8' in commands
+    assert latest.locator('[data-threshold]').inner_text() == '60%'
     page.reload()
     page.wait_for_function("document.querySelector('#tuning-score').value === '55'")
     assert page.locator('#tuning-save').is_disabled()
@@ -234,13 +243,27 @@ with sync_playwright() as p:
     page.get_by_role('link', name='挥杖练习', exact=True).click()
     page.locator('#learn').wait_for()
     page.locator('#practice-start').click()
+    practice_metrics = page.locator('#practice-recognition-metrics')
+    assert practice_metrics.is_hidden()
     # Near-threshold rejection must remain a rejection, even if rounded logs say P:0.60.
     sockets[-1].send(json.dumps(dict(type='recognition', id=5, action=5, confidence=0.5996, threshold=60, accepted=False)))
-    page.get_by_text('未达到门槛，候选：s', exact=True).wait_for()
-    page.get_by_text('分数 59.96% · 门槛 60%。', exact=True).wait_for()
+    page.locator('#learn').get_by_text('未达到门槛，候选：s', exact=True).wait_for()
+    assert practice_metrics.locator('[data-confidence]').inner_text() == '59.96%'
+    assert practice_metrics.locator('[data-threshold]').inner_text() == '60%'
+    assert practice_metrics.locator('[data-difference]').inner_text() == '-0.04 点'
     sockets[-1].send(json.dumps(dict(type='recognition', id=5, action=-1, effect=-1, confidence=0.89, threshold=60, accepted=True)))
-    page.get_by_text('识别到：s', exact=True).wait_for()
-    page.get_by_text('这个手势还没有绑定功能或灯效。', exact=False).wait_for()
+    page.locator('#learn').get_by_text('识别到：s', exact=True).wait_for()
+    page.locator('#learn').get_by_text('这个手势还没有绑定功能或灯效。', exact=True).wait_for()
+    assert practice_metrics.locator('[data-confidence]').inner_text() == '89.00%'
+    assert practice_metrics.locator('[data-difference]').inner_text() == '+29.00 点'
+    for width in (320,390):
+        page.set_viewport_size({'width': width, 'height': 844})
+        overflow = practice_metrics.locator('dd').evaluate_all(
+            'values => values.filter(v => v.scrollWidth > v.clientWidth).map(v => [v.textContent,v.scrollWidth,v.clientWidth])')
+        assert not overflow, (width, overflow)
+        if width == 390:
+            page.locator('.practice-result').screenshot(path=str(args.output / 'recognition-confidence.png'))
+    page.set_viewport_size({'width': 1440, 'height': 1050})
     page.locator('#practice-end').click()
     page.get_by_role('link', name='设备', exact=True).click()
     page.locator('#device').wait_for()
@@ -317,6 +340,7 @@ with sync_playwright() as p:
     sockets[-1].close()
     page.wait_for_function("document.querySelector('[data-cmd=\"gesture 5\"]').disabled")
     assert page.locator('#tuning-save').is_disabled()
+    assert latest.get_attribute('hidden') is not None
     assert page.locator('#offline').is_visible()
     assert not errors, errors
     preview = args.output / 'preview.html'
