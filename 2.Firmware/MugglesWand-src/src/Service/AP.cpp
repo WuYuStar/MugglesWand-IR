@@ -280,7 +280,9 @@ void espnow_toggle(void)
 
 bool espnow_channel_conflict()
 {
-    return is_espnow_enabled && WiFi.channel() != 1;
+    if (!is_espnow_enabled) return false;
+    const int ch = WiFi.channel();
+    return ch < 1 || ch > 13;
 }
 
 bool espnow_is_running(void)
@@ -305,7 +307,12 @@ bool espnow_send_to(const uint8_t mac[6], const uint8_t *data, size_t len)
         memcpy(peer.peer_addr, mac, 6);
         peer.channel = 0;
         peer.encrypt = false;
-        if (esp_now_add_peer(&peer) != ESP_OK) return false;
+        const auto err = esp_now_add_peer(&peer);
+#ifdef ESP_ERR_ESPNOW_EXIST
+        if (err != ESP_OK && err != ESP_ERR_ESPNOW_EXIST) return false;
+#else
+        if (err != ESP_OK) return false;
+#endif
     }
     return esp_now_send(mac, data, len) == ESP_OK;
 }

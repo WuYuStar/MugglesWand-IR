@@ -82,11 +82,11 @@ int main(int argc,char**argv){
  }
  if(mode=="ha-save"){
   int8_t a[8],fx[8];uint32_t revision;
-  assert(gesture_bindings_parse("web:bindings 1 8,9,10,11,-1,-1,5,4 5,-1,-1,-1,-1,-1,-1,-1",a,fx,revision));
+  assert(gesture_bindings_parse("web:bindings 1 8,9,10,11,44,55,5,4 5,-1,-1,-1,-1,-1,-1,-1",a,fx,revision));
   assert(gesture_bindings_save(a,fx,revision)==BindingSave::Saved);
  }
  if(mode=="retired"){assert(s.actions[4]==-1&&s.actions[5]==-1&&s.actions[6]==5&&s.effects[4]==21);}
- if(mode=="ha-load"){assert(s.actions[0]==8&&s.actions[3]==11&&s.effects[0]==5);}
+ if(mode=="ha-load"){assert(s.actions[0]==8&&s.actions[3]==11&&s.actions[4]==44&&s.actions[5]==55&&s.effects[0]==5);}
  if(mode=="load"){assert(s.actions[6]==5&&s.actions[7]==4&&s.actions[0]==-1);}
  if(mode=="fail"){
   failWrite=true;int8_t v[8]={7,7,7,7,7,7,7,7};
@@ -96,8 +96,8 @@ int main(int argc,char**argv){
  }
  if(mode=="parse"){
   int8_t a[8];uint32_t r;
-  assert(gesture_bindings_parse("web:bindings 4294967295 -1,12,43,6,7,4,5,7",a,r)&&r==UINT32_MAX&&a[0]==-1);
-  for(const char*c:{"web:bindings 1 0,4,4,4,4,4,4,4","web:bindings 1 1,4,4,4,4,4,4,4","web:bindings 1 2,4,4,4,4,4,4,4","web:bindings 1 3,4,4,4,4,4,4,4","web:bindings 4294967296 4,4,4,4,4,4,4,4","web:bindings -1 4,4,4,4,4,4,4,4","web:bindings 1 4,4,4,4,4,4,4,99","web:bindings 1 4,4,4,4,4,4,4,-2","web:bindings 1 4,4,4,4,4,4,4","web:bindings 1 4,4,4,4,4,4,4,4,1","web:bindings 1 4,4,4,4,4,4,4,04","web:bindings 1 4,4,4,4,4,4,4,4 junk","web:bindings 1 ","web:bindings"})
+  assert(gesture_bindings_parse("web:bindings 4294967295 -1,12,43,44,55,4,5,7",a,r)&&r==UINT32_MAX&&a[0]==-1&&a[3]==44&&a[4]==55);
+  for(const char*c:{"web:bindings 1 0,4,4,4,4,4,4,4","web:bindings 1 1,4,4,4,4,4,4,4","web:bindings 1 2,4,4,4,4,4,4,4","web:bindings 1 3,4,4,4,4,4,4,4","web:bindings 4294967296 4,4,4,4,4,4,4,4","web:bindings -1 4,4,4,4,4,4,4,4","web:bindings 1 4,4,4,4,4,4,4,56","web:bindings 1 4,4,4,4,4,4,4,99","web:bindings 1 4,4,4,4,4,4,4,-2","web:bindings 1 4,4,4,4,4,4,4","web:bindings 1 4,4,4,4,4,4,4,4,1","web:bindings 1 4,4,4,4,4,4,4,04","web:bindings 1 4,4,4,4,4,4,4,4 junk","web:bindings 1 ","web:bindings"})
    assert(!gesture_bindings_parse(c,a,r));
  }
 }

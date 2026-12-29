@@ -6,6 +6,7 @@
 #include "tensorflow/lite/micro/micro_interpreter.h"
 #include "tensorflow/lite/schema/schema_generated.h"
 #include "gesture_buffer.h"
+#include "GestureDecision.h"
 #include "ModelStore.h"
 #include <esp_heap_caps.h>
 #include <math.h>
@@ -34,13 +35,13 @@ namespace
 #endif
 }
 
-void handleGesture(int gesture_id, float confidence,uint32_t generation)
+static void handleGesture(GestureDecision decision,uint32_t generation)
 {
+    const int gesture_id=decision.gesture;
     if (gesture_id<0 || gesture_id>=gesture_model_count()) return;
     const auto config=gesture_bindings_state();
-    const bool accepted=confidence>=0.6f;
-    ap_web_gesture_result(gesture_id,confidence,accepted,config.actions[gesture_id],config.effects[gesture_id]);
-    if (accepted) EventBus::publish(EVENT_GESTURE_TRIGGER,config.actions[gesture_id],config.effects[gesture_id],generation);
+    ap_web_gesture_result(gesture_id,decision.score,decision.accepted,config.actions[gesture_id],config.effects[gesture_id]);
+    if (decision.accepted) EventBus::publish(EVENT_GESTURE_TRIGGER,config.actions[gesture_id],config.effects[gesture_id],generation);
 }
 
 void inference_task(void *pvParameters)
@@ -86,34 +87,17 @@ void inference_task(void *pvParameters)
                 continue;
             }
 
-            // 处理输出
-            int8_t max_val = -128;
-            int predicted_class = 0;
-            float probabilities[kMaxGestureClasses]; // 用于存储反量化后的概率值
-
-            for (int i = 0; i < kNumClasses; i++)
-            {
-                int8_t val = output->data.int8[i];
-
-                // 反量化公式: real_value = (quantized_value - zero_point) * scale
-                probabilities[i] = (val - output->params.zero_point) * output->params.scale;
-
-                if (val > max_val)
-                {
-                    max_val = val;
-                    predicted_class = i;
-                }
-            }
+            const auto decision=decideGesture(output->data.int8,kNumClasses,output->params.scale,
+                                              output->params.zero_point,ModelStore::decision_policy());
 
             int64_t end_time = esp_timer_get_time();
             float inference_time = (end_time - start_time) / 1000.0f; // ms
-            float max_probability = probabilities[predicted_class];
 
             // 输出推理结果, 包括类别、概率和推理时间
-            DualSerial.printf("[CNN] C:%d P:%.2f T:%.0fms\n", predicted_class, max_probability, inference_time);
+            DualSerial.printf("[CNN] C:%d P:%.2f T:%.0fms\n", decision.gesture, decision.score, inference_time);
 
             if(gestureBufferCurrent(generation)&&HAL::ICM42670P_getDataMux()==2&&!ModelStore::busy())
-                handleGesture(predicted_class,max_probability,generation);
+                handleGesture(decision,generation);
         }
     }
 }

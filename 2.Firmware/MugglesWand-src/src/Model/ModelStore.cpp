@@ -50,6 +50,14 @@ bool labelValid(const char *p){
         ++c;while(n--){if((*c&0xc0)!=0x80)return false;++c;}
     }return true;
 }
+GestureDecisionPolicy policyFor(const ModelPackageHeader &header){
+    GestureDecisionPolicy policy{0.6f,0.0f,header.contract==kBackgroundGestureContract};
+    if(policy.rejectBackground){
+        memcpy(&policy.minScore,header.reserved,sizeof(float));
+        memcpy(&policy.minMargin,header.reserved+sizeof(float),sizeof(float));
+    }
+    return policy;
+}
 void phase(const char *name,int percent,const char *message){portENTER_CRITICAL(&mux);strlcpy(job.phase,name,sizeof(job.phase));strlcpy(job.message,message,sizeof(job.message));job.percent=percent;portEXIT_CRITICAL(&mux);}
 uint32_t bankChecksum(const BankHeader &h){uint32_t value=2166136261u;auto p=reinterpret_cast<const uint8_t*>(&h);for(size_t i=0;i<48;++i)value=(value^p[i])*16777619u;return value;}
 bool readBankHeader(int index,BankHeader &header){return partition&&esp_partition_read(partition,index*BankBytes,&header,sizeof(header))==ESP_OK&&!memcmp(header.magic,"MWBANK01",8)&&header.commit==0xc0de0001&&header.checksum==bankChecksum(header)&&header.size>=sizeof(ModelPackageHeader)+40&&header.size<=ModelStore::MaxPackageBytes;}
@@ -89,7 +97,7 @@ namespace ModelStore {
 uint8_t *allocate(size_t size){auto *p=static_cast<uint8_t*>(heap_caps_aligned_alloc(16,size,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));return p?p:static_cast<uint8_t*>(heap_caps_aligned_alloc(16,size,MALLOC_CAP_8BIT));}
 void use_builtin(){
     if(activePayload){free(activePayload);activePayload=nullptr;}activeBank=-1;activeSequence=0;
-    memset(&profile,0,sizeof(profile));memcpy(profile.magic,"MWMODEL1",8);profile.version=1;profile.contract=1;profile.classes=kGestureCount;profile.modelBytes=gesture_model_tflite_len;
+    memset(&profile,0,sizeof(profile));memcpy(profile.magic,"MWMODEL1",8);profile.version=1;profile.contract=kGestureContract;profile.classes=kGestureCount;profile.modelBytes=gesture_model_tflite_len;
     memcpy(profile.mean,kBuiltinMean,sizeof(profile.mean));memcpy(profile.std,kBuiltinStd,sizeof(profile.std));for(int i=0;i<kGestureCount;++i)strlcpy(profile.labels[i],kGestureLabels[i],64);
     activeData=gesture_model_tflite;activeSize=gesture_model_tflite_len;uint8_t sha[32];digestParts(&profile,sizeof(profile),activeData,activeSize,sha);hex(sha,activeHash);catalog();
 }
@@ -97,11 +105,17 @@ bool validate(const uint8_t *data,size_t size,char *error,size_t capacity,bool r
     auto reject=[&](const char *message){strlcpy(error,message,capacity);return false;};
     if(!data||size<sizeof(ModelPackageHeader)+40||size>MaxPackageBytes)return reject("模型包不完整或过大");
     ModelPackageHeader h;memcpy(&h,data,sizeof(h));
-    if(memcmp(h.magic,"MWMODEL1",8)||h.version!=1||h.contract!=1||h.classes<2||h.classes>16||h.modelBytes<8||h.modelBytes>MaxModelBytes||size!=sizeof(h)+h.modelBytes+32)return reject("模型包格式或识别协议不兼容");
+    if(memcmp(h.magic,"MWMODEL1",8)||h.version!=1||(h.contract!=kGestureContract&&h.contract!=kBackgroundGestureContract)||h.classes<2||h.classes>16||h.modelBytes<8||h.modelBytes>MaxModelBytes||size!=sizeof(h)+h.modelBytes+32)return reject("模型包格式或识别协议不兼容");
     uint8_t sha[32];digest(data,size-32,sha);if(memcmp(sha,data+size-32,32))return reject("模型包校验失败，未修改原模型");
     for(int i=0;i<2;++i)if(!isfinite(h.mean[i])||!isfinite(h.std[i])||h.std[i]<=0)return reject("归一化参数无效");
     for(unsigned i=0;i<h.classes;++i){if(!labelValid(h.labels[i]))return reject("手势名称无效");for(unsigned j=0;j<i;++j)if(!strcmp(h.labels[i],h.labels[j]))return reject("手势名称重复");}
-    if(runModel&&!inference_validate_model(data+sizeof(h),h.modelBytes,h.classes,error,capacity))return false;
+    const auto policy=policyFor(h);
+    if(policy.rejectBackground){
+        if(!isfinite(policy.minScore)||policy.minScore<=0||policy.minScore>1||
+           !isfinite(policy.minMargin)||policy.minMargin<0||policy.minMargin>1)return reject("模型的拒识参数无效");
+        for(size_t i=2*sizeof(float);i<sizeof(h.reserved);++i)if(h.reserved[i])return reject("模型包含不支持的拒识参数");
+    }
+    if(runModel&&!inference_validate_model(data+sizeof(h),h.modelBytes,h.classes+policy.rejectBackground,error,capacity))return false;
     return true;
 }
 void init(){
@@ -114,6 +128,8 @@ void init(){
 }
 const uint8_t *model_data(){return activeData;}size_t model_size(){return activeSize;}
 const float *mean(){return profile.mean;}const float *stddev(){return profile.std;}
+uint32_t contract(){return profile.contract;}
+GestureDecisionPolicy decision_policy(){return policyFor(profile);}
 const char *active_hash(){return activeHash;}bool from_storage(){return activePayload!=nullptr;}
 bool busy(){portENTER_CRITICAL(&mux);bool value=job.busy;portEXIT_CRITICAL(&mux);return value;}
 Status status(){portENTER_CRITICAL(&mux);Status copy=job;portEXIT_CRITICAL(&mux);return copy;}

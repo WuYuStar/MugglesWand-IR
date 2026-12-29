@@ -113,7 +113,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('{-1,-1,-1,-1,-1,-1,-1,-1}',header)
         inference=(dest/'src/Model/gesture_inference.cpp').read_text()
         self.assertIn('EVENT_GESTURE_TRIGGER,config.actions[gesture_id],config.effects[gesture_id]',inference)
-        self.assertIn('if (accepted) EventBus::publish(EVENT_GESTURE_TRIGGER',inference)
+        self.assertIn('if (decision.accepted) EventBus::publish(EVENT_GESTURE_TRIGGER',inference)
         self.assertIn('roundf(',inference)
         self.assertIn('gesture 5',(template/'src/Service/WebPage.h').read_text())
         builtin=(template/'src/Model/GestureProfile.h').read_text().replace(' ','')

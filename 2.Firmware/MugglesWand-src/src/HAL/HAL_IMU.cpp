@@ -287,6 +287,89 @@ int8_t detect_valid_gesture(float gx, float gy, bool reset=false)
 static float q0 = 1.0f, q1 = 0.0f, q2 = 0.0f, q3 = 0.0f;
 static float exInt = 0.0f, eyInt = 0.0f, ezInt = 0.0f;
 
+// ======================== 启动初始姿态对齐 ========================
+// 启动/唤醒后等待连续 5 帧静止窗口（100Hz 下约 50ms），用加速度计测得的重力方向
+// 一步完成倾斜对齐并清零积分项，消除 1~3 秒 Mahony 收敛期。
+#define ALIGN_ACCEL_TOL_G 0.15f
+#define ALIGN_STILL_SAMPLES 5
+static bool imu_align_pending = true;
+static uint8_t imu_align_still_cnt = 0;
+
+static void alignAttitudeFromAccel(float ax, float ay, float az)
+{
+    const float mag2 = ax * ax + ay * ay + az * az;
+    if (!isfinite(mag2) || mag2 < 1e-12f) return;
+    float inv_norm = 1.0f / sqrtf(mag2);
+    ax *= inv_norm;
+    ay *= inv_norm;
+    az *= inv_norm;
+
+    float s = sqrtf(ax * ax + ay * ay);
+    if (s > 1e-3f)
+    {
+        float half = 0.5f * atan2f(s, az);
+        float k = sinf(half) / s;
+        q0 = cosf(half);
+        q1 = ay * k;
+        q2 = -ax * k;
+        q3 = 0.0f;
+    }
+    else if (az < 0.0f)
+    {
+        q0 = 0.0f;
+        q1 = 1.0f;
+        q2 = 0.0f;
+        q3 = 0.0f;
+    }
+    else
+    {
+        q0 = 1.0f;
+        q1 = 0.0f;
+        q2 = 0.0f;
+        q3 = 0.0f;
+    }
+
+    exInt = 0.0f;
+    eyInt = 0.0f;
+    ezInt = 0.0f;
+}
+
+static void tryAlignAttitude(float ax, float ay, float az, float gx, float gy, float gz)
+{
+    float accel_mag = sqrtf(ax * ax + ay * ay + az * az);
+    bool still = isfinite(accel_mag) &&
+                 fabsf(accel_mag - 1.0f) < ALIGN_ACCEL_TOL_G &&
+                 fabsf(gx) < THRESHOLD_STILL &&
+                 fabsf(gy) < THRESHOLD_STILL &&
+                 fabsf(gz) < THRESHOLD_STILL;
+
+    if (!still)
+    {
+        imu_align_still_cnt = 0;
+        return;
+    }
+
+    if (++imu_align_still_cnt < ALIGN_STILL_SAMPLES)
+        return;
+
+    alignAttitudeFromAccel(ax, ay, az);
+    imu_align_pending = false;
+    imu_align_still_cnt = 0;
+}
+
+static void resetAttitude()
+{
+    q0 = 1.0f;
+    q1 = 0.0f;
+    q2 = 0.0f;
+    q3 = 0.0f;
+    exInt = 0.0f;
+    eyInt = 0.0f;
+    ezInt = 0.0f;
+    imu_align_pending = true;
+    imu_align_still_cnt = 0;
+}
+
 void event_cb(inv_imu_sensor_event_t *evt)
 {
     ICM42670::IMU_PhysicalData_t Data;
@@ -314,6 +397,8 @@ void event_cb(inv_imu_sensor_event_t *evt)
         // 1.Mahony 互补滤波实时更新姿态四元数 (保持对重力方向的追踪)
         const float acceleration=ax*ax+ay*ay+az*az;
         if(!isfinite(acceleration)||acceleration<1e-12f||!isfinite(gx)||!isfinite(gy)||!isfinite(gz))return;
+        if (imu_align_pending)
+            tryAlignAttitude(ax, ay, az, gx_raw, gy_raw, gz_raw);
         float norm = 1.0f / sqrtf(acceleration);
         ax *= norm;
         ay *= norm;
@@ -345,7 +430,7 @@ void event_cb(inv_imu_sensor_event_t *evt)
         q3 += (q0L * gz + q1L * gy - q2L * gx) * HALF_DT;
 
         const float quaternion=q0*q0+q1*q1+q2*q2+q3*q3;
-        if(!isfinite(quaternion)||quaternion<1e-12f){q0=1;q1=q2=q3=exInt=eyInt=ezInt=0;return;}
+        if(!isfinite(quaternion)||quaternion<1e-12f){resetAttitude();return;}
         norm=1.0f/sqrtf(quaternion);
         q0 *= norm;
         q1 *= norm;
@@ -575,7 +660,7 @@ void HAL::ICM42670P_start(int8_t data_mux)
     if(imu_data_mux==-1||!ICM42670P_ready()){
         imu_data_mux=-1;lastRestartMs=millis();
         sampling.store(false);
-        q0=1;q1=q2=q3=exInt=eyInt=ezInt=0;
+        resetAttitude();
         IMU.enterSleepMode();
         if(IMU.enableDataFromFifoInterrupt(PIN_IMU_INT,imuDataReady)!=0){
             DualSerial.println("[IMU] Start failed; retry back to recover");return;
@@ -583,6 +668,50 @@ void HAL::ICM42670P_start(int8_t data_mux)
     }
     imu_data_mux=data_mux;
     DualSerial.printf("[IMU] Mode %d\n",data_mux);
+}
+
+static char imuDiagBuf[256] = "not-initialized";
+
+static void captureImuFailureDiag(int ret)
+{
+    Wire.end();
+    pinMode(PIN_IMU_SDA, INPUT);
+    pinMode(PIN_IMU_SCL, INPUT);
+    pinMode(PIN_IMU_INT, INPUT);
+    delay(2);
+    const int sda = digitalRead(PIN_IMU_SDA);
+    const int scl = digitalRead(PIN_IMU_SCL);
+    const int irq = digitalRead(PIN_IMU_INT);
+
+    Wire.begin(PIN_IMU_SDA, PIN_IMU_SCL);
+    Wire.setTimeOut(50);
+    Wire.setClock(100000);
+
+    char found[64] = "";
+    size_t fpos = 0;
+    for (uint8_t addr = 0x08; addr <= 0x77; ++addr) {
+        Wire.beginTransmission(addr);
+        if (Wire.endTransmission() == 0 && fpos + 6 < sizeof(found)) {
+            fpos += snprintf(found + fpos, sizeof(found) - fpos, "%s0x%02X", fpos ? "," : "", addr);
+        }
+    }
+    if (!fpos) strcpy(found, "NONE");
+
+    auto probe = [](uint8_t addr, int &err) -> uint8_t {
+        Wire.beginTransmission(addr);
+        Wire.write((uint8_t)0x75);
+        err = Wire.endTransmission(false);
+        if (err != 0) return 0xFF;
+        if (Wire.requestFrom(addr, (uint8_t)1) != 1) { err = -9; return 0xFF; }
+        return Wire.read();
+    };
+    int e68 = 0, e69 = 0;
+    const uint8_t v68 = probe(0x68, e68);
+    const uint8_t v69 = probe(0x69, e69);
+
+    snprintf(imuDiagBuf, sizeof(imuDiagBuf),
+             "FAILED(ret=%d) pins(SDA10=%d,SCL11=%d,INT12=%d) scan100k=[%s] 0x68(err=%d,id=0x%02X) 0x69(err=%d,id=0x%02X)",
+             ret, sda, scl, irq, found, e68, v68, e69, v69);
 }
 
 bool HAL::ICM42670P_init()
@@ -595,10 +724,12 @@ bool HAL::ICM42670P_init()
     ret = IMU.begin();
     if (ret != 0)
     {
+        captureImuFailureDiag(ret);
         DualSerial.print("[ERROR] ICM42670P initialization failed: ");
-        DualSerial.println(ret);
+        DualSerial.println(imuDiagBuf);
         return false;
     }
+    snprintf(imuDiagBuf, sizeof(imuDiagBuf), "OK(%s)", ICM42670P_modelName());
     // 此时传感器处于sleep模式
 
     // 创建事件队列并订阅事件总线
@@ -654,6 +785,11 @@ const char *HAL::ICM42670P_modelName()
         case ICM42670::Model::Sensor42670P: return "ICM-42670-P";
         default: return "";
     }
+}
+
+const char *HAL::ICM42670P_diagSummary()
+{
+    return imuDiagBuf;
 }
 
 bool HAL::ICM42670P_supportsMotionWake() { return IMU.model() != ICM42670::Model::Unknown; }

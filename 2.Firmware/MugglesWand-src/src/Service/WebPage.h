@@ -81,6 +81,10 @@ input[type=file]{width:100%;overflow:hidden}
 #ir-signals{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:10px;margin:12px 0}
 .ir-slot{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:10px;border:1px solid var(--line);border-radius:10px}
 .ir-slot input{grid-column:1/-1;min-width:0;width:100%;box-sizing:border-box}.ir-slot button{padding:7px 3px;font-size:13px;min-width:0}
+#ha-scenes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:10px;margin:12px 0}
+.ha-scene{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;padding:10px;border:1px solid var(--line);border-radius:10px;align-items:center}
+.ha-scene .small{grid-column:1/-1;margin:0}
+.ha-scene input{min-width:0;width:100%;box-sizing:border-box}.ha-scene button{padding:7px 10px;font-size:13px;min-width:0}
 progress{display:block;width:100%;height:12px;accent-color:var(--accent);margin-top:12px}
 .section-title{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:12px 0}
 .log{height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#272620;color:#f3efe4;border-radius:8px;padding:12px;font:12px/1.5 monospace}
@@ -151,6 +155,12 @@ dialog::backdrop{background:#29282377}dialog .row{justify-content:flex-end;margi
 <div class="row" id="ha-actions" hidden><button class="primary" id="ha-save" data-device disabled>保存配置</button><button type="button" class="primary" id="ha-reboot" data-device data-action="reboot" hidden>重启生效</button></div>
 <p id="ha-save-result" role="status"></p>
 </form>
+<section class="panel" style="margin-top:12px">
+<div class="setting-row"><div><h2>HA 场景</h2><p id="ha-scenes-count" class="small">默认 4 个，最多 16 个</p></div><div class="row"><button type="button" id="ha-scene-add" data-device disabled>新增场景</button><button type="button" id="ha-scene-remove" data-device hidden disabled>删除末尾</button></div></div>
+<p class="small">在 Home Assistant 中按 <code>scene_1</code> ～ <code>scene_16</code> 触发；可在此新增场景并自定义备注名。</p>
+<p id="ha-scenes-feedback" class="small" role="status"></p>
+<div id="ha-scenes"></div>
+</section>
 </section>
 <section id="gesture-settings" data-page data-parent="settings" aria-labelledby="gesture-settings-title" hidden>
 <div class="intro"><a class="back-link" href="#settings">返回配置</a><h1 id="gesture-settings-title" tabindex="-1">手势设置</h1><p>为每个手势选择功能和灯效。</p></div>
@@ -231,7 +241,42 @@ dialog::backdrop{background:#29282377}dialog .row{justify-content:flex-end;margi
 'use strict';
 const $=id=>document.getElementById(id);
 const haStates=['未启用','等待 Wi-Fi','正在连接 MQTT','正在注册设备','已连接 MQTT','服务不可用'];
-let haSaveTimer,haTestTimer;
+let haSaveTimer,haTestTimer,haScenes=['','','',''],haSceneMax=16;
+function haSceneAction(index){return index<4?8+index:44+(index-4)}
+function renderHaScenes(s){
+ const state=s.haState||0,busy=!!s.modelUpdating;
+ haSceneMax=Number.isInteger(s.haSceneMax)&&s.haSceneMax>=4?s.haSceneMax:16;
+ const list=Array.isArray(s.haScenes)&&s.haScenes.length>=4?s.haScenes:['','','',''];
+ haScenes=list;
+ $('ha-scenes-count').textContent='当前 '+list.length+' / '+haSceneMax+' 个场景';
+ $('ha-scene-add').disabled=busy||list.length>=haSceneMax;
+ $('ha-scene-remove').hidden=list.length<=4;
+ $('ha-scene-remove').disabled=busy||list.length<=4;
+ const active=document.activeElement,editing=active?.tagName==='INPUT'?active.closest('.ha-scene'):null;
+ const editIdx=editing?.dataset.index,editValue=editing?active.value:null,editStart=editing?active.selectionStart:null;
+ $('ha-scenes').replaceChildren();
+ list.forEach((remark,i)=>{
+  const row=document.createElement('div');row.className='ha-scene';row.dataset.index=i;
+  const tag=document.createElement('p');tag.className='small';tag.textContent='scene_'+(i+1)+'（默认：HA 场景 '+(i+1)+'）';
+  const input=document.createElement('input');input.maxLength=16;input.placeholder='HA 场景 '+(i+1);input.value=remark||'';input.setAttribute('aria-label','scene_'+(i+1)+' 备注名');
+  const saveBtn=document.createElement('button');saveBtn.type='button';saveBtn.textContent='保存备注';saveBtn.disabled=busy;
+  saveBtn.onclick=()=>{const v=input.value.trim();if(new TextEncoder().encode(v).length<=48){if(send('web:ha-scene-name '+i+(v?' '+v:'')))$('ha-scenes-feedback').textContent='正在保存备注…'}else toast('备注名过长（最多 48 字节）')};
+  const sendBtn=document.createElement('button');sendBtn.type='button';sendBtn.textContent='发送';sendBtn.disabled=busy||state!==4;
+  sendBtn.onclick=()=>{if(send('web:ha-scene-send '+(i+1)))$('ha-scenes-feedback').textContent='正在发送 scene_'+(i+1)+'…'};
+  row.append(tag,input,saveBtn,sendBtn);$('ha-scenes').append(row);
+ });
+ if(editIdx!==undefined){const input=[...$('ha-scenes').querySelectorAll('.ha-scene')].find(row=>row.dataset.index===editIdx)?.querySelector('input');if(input){input.value=editValue;input.focus();input.setSelectionRange(editStart,editStart)}}
+ for(let i=0;i<haSceneMax;++i){
+  const actionId=haSceneAction(i);
+  const label=i<list.length?(list[i]||'HA 场景 '+(i+1)):null;
+  names[actionId]=label;
+  document.querySelectorAll('.binding-action-field select').forEach(select=>{
+   let option=[...select.options].find(o=>o.value===String(actionId));
+   if(label&&!option){option=document.createElement('option');option.value=actionId;select.append(option)}
+   if(option){if(label)option.textContent=label;else if(Number(select.value)!==actionId)option.remove();else option.textContent='已删除的 HA 场景'}
+  });
+ }
+}
 function renderHa(s){
  const state=s.haState||0;
  $('ha-state').textContent=haStates[state]||'等待读取';
@@ -242,6 +287,7 @@ function renderHa(s){
  $('settings-ha').textContent=$('ha-config-state').textContent=haStates[state];
  $('ha-save').disabled=!!haSaveTimer;
  if(!$('ha-enabled').dataset.edited){$('ha-enabled').checked=state!==0;updateHaFields()}
+ renderHaScenes(s);
 }
 function updateHaFields(){
  $('ha-fields').hidden=$('ha-fields').disabled=!$('ha-enabled').checked;
@@ -272,6 +318,8 @@ $('ha-test').onclick=()=>{
  $('ha-test-result').textContent='正在发送…';
  haTestTimer=setTimeout(()=>haReply({type:'haTest',ok:false}),6000);
 };
+$('ha-scene-add').onclick=()=>{if(send('web:ha-scene-add'))$('ha-scenes-feedback').textContent='正在新增场景…'};
+$('ha-scene-remove').onclick=()=>{if(send('web:ha-scene-remove'))$('ha-scenes-feedback').textContent='正在删除末尾场景…'};
 function haReply(data){
  if(data.type==='haConfig'){
   clearTimeout(haSaveTimer);haSaveTimer=0;
@@ -282,6 +330,12 @@ function haReply(data){
    $('ha-save').hidden=true;
    $('ha-reboot').hidden=false;
   }
+ }else if(data.type==='haScenes'){
+  const msg=data.op==='add'?(data.ok?'已新增场景，手势设置中可直接选用。':'新增失败（已达上限或存储不可用）。'):
+   data.op==='remove'?(data.ok?'已删除末尾场景。':'删除失败。'):
+   data.op==='name'?(data.ok?'备注名已保存。':'备注名保存失败，请检查长度。'):
+   (data.ok?'场景事件已发送，请到 Home Assistant 查看。':'未发送，请确认已连接 MQTT。');
+  $('ha-scenes-feedback').textContent=msg;
  }else{
   clearTimeout(haTestTimer);haTestTimer=0;
   $('ha-test-result').textContent=data.ok?'测试事件已发送，请到 Home Assistant 查看。':'测试未发送，请检查设备页的连接状态。';
@@ -298,7 +352,7 @@ function renderIr(slots,link,conflict,radio){if(!Array.isArray(slots)||slots.len
  $('ir-unpair').hidden=!paired;$('ir-unpair').disabled=!link.writable;
  $('ir-link-state').textContent=!radio?'无线通信已关闭':conflict?'Wi-Fi 信道冲突':paired?(ready?'已连接到 '+link.paired:'等待 '+link.paired):link.candidate?'发现 '+link.candidate:'正在搜索 C3';
  $('settings-ir').textContent=!radio?'已关闭':paired?(ready?'已连接':'等待设备'):link.candidate?'发现设备':'未连接';
- const active=document.activeElement,editing=active?.closest?.('.ir-slot');const editSlot=editing?.dataset.slot,editValue=editing?active.value:null,editStart=editing?active.selectionStart:null;
+ const active=document.activeElement,editing=active?.tagName==='INPUT'?active.closest('.ir-slot'):null;const editSlot=editing?.dataset.slot,editValue=editing?active.value:null,editStart=editing?active.selectionStart:null;
  $('ir-signals').replaceChildren();
  slots.forEach((slot,i)=>{
   const saved=[1,3,4].includes(slot.state);
@@ -310,7 +364,7 @@ function renderIr(slots,link,conflict,radio){if(!Array.isArray(slots)||slots.len
   $('ir-signals').append(row);
  });
  if(editSlot!==undefined){const input=[...$('ir-signals').querySelectorAll('.ir-slot')].find(row=>row.dataset.slot===editSlot)?.querySelector('input');if(input){input.value=editValue;input.focus();input.setSelectionRange(editStart,editStart)}}
- slots.forEach((slot,i)=>{const label=[1,3,4].includes(slot.state)?slot.name||'红外信号 '+(i+1):null;names[12+i]=label;document.querySelectorAll('.binding-action-field select').forEach(select=>{let option=[...select.options].find(o=>o.value===String(12+i));if(label&&!option){option=document.createElement('option');option.value=12+i;select.append(option)}if(option){if(label)option.textContent=label;else if(Number(select.value)!==12+i)option.remove();else option.textContent='已删除的红外信号'}})});
+ slots.forEach((slot,i)=>{const label=[1,3,4].includes(slot.state)?slot.name||'红外信号 '+(i+1):null;names[12+i]=label;document.querySelectorAll('.binding-action-field select').forEach(select=>{let option=[...select.options].find(o=>o.value===String(12+i));if(label&&!option){option=document.createElement('option');option.value=12+i;select.append(option)}if(option){if(label)option.textContent=label;else if(Number(select.value)!==12+i)option.remove();else option.textContent=ready?'已删除的红外信号':'红外信号 '+(i+1)+'（未同步）'}})});
  $('ir-add').disabled=!ready||!slots.some(slot=>slot.state===0);
  const available=slots.flatMap((slot,i)=>ready&&[1,3,4].includes(slot.state)?[{id:i,name:slot.name||'红外信号 '+(i+1)}]:[]);
  const select=$('ir-command-slot'),previous=select.value;
@@ -329,12 +383,12 @@ let previewFeedback=null;
 let ledDirty=false,ledSaving=false,ledCurrent=39;
 let bindingState=null,bindingDraft=null,bindingEffectsDraft=null,bindingRevision=0,bindingDirty=false,bindingSaving=false,bindingTimer;
 function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,4500)}
-function online(connected){if(!connected){lastStatus=0;ledSaving=false;$('led-count').disabled=true;}$('connection').classList.toggle('online',connected);$('connection-text').textContent=connected?'已连接魔杖':expectedDisconnect||'连接已断开，正在重试';$('offline').hidden=connected;document.querySelectorAll('[data-device]').forEach(b=>b.disabled=!connected);$('pattern').disabled=!connected||!$('pattern').value;if(!connected){$('ir-add').disabled=true;$('mode-bar').hidden=true;$('device-mode').textContent='设备已离线';$('capture-state').textContent='设备已离线';$('ha-test').hidden=true;$('ha-command-link').hidden=false;$('pair-help').hidden=true;$('ha-wifi-state').textContent='等待读取';$('ha-state').textContent='等待读取';$('back-mode').hidden=true;document.querySelectorAll('[data-mode]').forEach(card=>card.dataset.active='false');$('mode').textContent='设备已离线';$('bluetooth').textContent='等待重新连接';$('charging').textContent='等待重新连接';$('receiver-status').textContent='等待读取';endPractice(false);bindingSaving=false;clearTimeout(bindingTimer);document.querySelectorAll('#gesture-mapping select').forEach(s=>s.disabled=true);document.querySelectorAll('#ir-signals button').forEach(b=>b.disabled=true);$('ir-command-send').disabled=true;$('save-bindings').disabled=true;$('reload-bindings').disabled=true}}
+function online(connected){if(!connected){lastStatus=0;ledSaving=false;$('led-count').disabled=true;}$('connection').classList.toggle('online',connected);$('connection-text').textContent=connected?'已连接魔杖':expectedDisconnect||'连接已断开，正在重试';$('offline').hidden=connected;document.querySelectorAll('[data-device]').forEach(b=>b.disabled=!connected);$('pattern').disabled=!connected||!$('pattern').value;if(!connected){$('ir-add').disabled=true;$('mode-bar').hidden=true;$('device-mode').textContent='设备已离线';$('capture-state').textContent='设备已离线';$('ha-test').hidden=true;$('ha-command-link').hidden=false;$('pair-help').hidden=true;$('ha-wifi-state').textContent='等待读取';$('ha-state').textContent='等待读取';$('back-mode').hidden=true;document.querySelectorAll('[data-mode]').forEach(card=>card.dataset.active='false');$('mode').textContent='设备已离线';$('bluetooth').textContent='等待重新连接';$('charging').textContent='等待重新连接';$('receiver-status').textContent='等待读取';endPractice(false);bindingSaving=false;clearTimeout(bindingTimer);document.querySelectorAll('#gesture-mapping select').forEach(s=>s.disabled=true);document.querySelectorAll('#ir-signals button').forEach(b=>b.disabled=true);document.querySelectorAll('#ha-scenes button').forEach(b=>b.disabled=true);$('ha-scene-add').disabled=true;$('ha-scene-remove').disabled=true;$('ir-command-send').disabled=true;$('save-bindings').disabled=true;$('reload-bindings').disabled=true}}
 function send(command,message){if(!ws||ws.readyState!==WebSocket.OPEN||Date.now()-lastStatus>10000){toast('还没有连上魔杖，请检查 Wi-Fi 后重试');return false}ws.send(command);if(message)toast(message);return true}
 $('led-count').onchange=()=>{ledDirty=Number($('led-count').value)!==ledCurrent;$('led-feedback').textContent='';$('led-save').disabled=!ledDirty||ledSaving};
 $('led-save').onclick=()=>{if(ledSaving||!ledDirty||!send('web:led-count '+$('led-count').value))return;ledSaving=true;$('led-save').disabled=true;$('led-feedback').textContent='正在保存…'};
 function renderLedCount(s){if(Number.isInteger(s.ledCount)&&s.ledCount>=35&&s.ledCount<=45){ledCurrent=s.ledCount;if(!ledDirty&&!ledSaving)$('led-count').value=String(s.ledCount)}$('led-count').disabled=!!s.modelUpdating;$('led-save').disabled=!!s.modelUpdating||!ledDirty||ledSaving}
-function connect(){clearTimeout(retryTimer);ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');ws.onopen=()=>{lastStatus=0;pending='';ws.send('web:status');ws.send('web:ir 64 0');clearInterval(statusTimer);statusTimer=setInterval(()=>{if(ws.readyState!==WebSocket.OPEN)return;if(Date.now()-lastStatus>10000){ws.close();return}ws.send('web:status');ws.send('web:ir 64 0')},3000)};ws.onmessage=e=>{try{const data=JSON.parse(e.data);if(data.type==='busy'){toast(data.message);return}if(data.type==='ir'){if(!data.ok)toast('红外指令未发送，请检查红外配件');return}if(data.type==='irPair'){if(!data.ok)toast('连接设置失败，请重新搜索');return}if(data.type==='effect'){if(previewFeedback)previewFeedback.textContent=data.ok?'已发送灯效预览':data.message;return}if(data.type==='bindings'){bindingSaving=false;clearTimeout(bindingTimer);if(data.ok){bindingDirty=false;bindingDraft=null;bindingEffectsDraft=null} $('binding-feedback').textContent=data.message;toast(data.message);ws.send('web:status');return}if(data.type==='ledCount'){ledSaving=false;if(data.ok){ledCurrent=data.count;ledDirty=false;$('led-count').value=String(data.count)}$('led-feedback').textContent=data.ok?'已保存，立即生效':'保存失败，请重试';$('led-save').disabled=!ledDirty;ws.send('web:status');return}if(data.type==='recognition'){showRecognition(data);return}if(data.type==='haConfig'||data.type==='haTest'){haReply(data);return}if(data.type==='status'){if(!lastStatus&&!$('model-settings').hidden)readModelInfo();lastStatus=Date.now();expectedDisconnect='';online(true);renderStatus(data);return}}catch(_){}appendLog(String(e.data))};ws.onclose=()=>{clearInterval(statusTimer);online(false);retryTimer=setTimeout(connect,3000)};ws.onerror=()=>ws.close()}
+function connect(){clearTimeout(retryTimer);ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');ws.onopen=()=>{lastStatus=0;pending='';ws.send('web:status');ws.send('web:ir 64 0');clearInterval(statusTimer);statusTimer=setInterval(()=>{if(ws.readyState!==WebSocket.OPEN)return;if(Date.now()-lastStatus>10000){ws.close();return}ws.send('web:status');ws.send('web:ir 64 0')},3000)};ws.onmessage=e=>{try{const data=JSON.parse(e.data);if(data.type==='busy'){toast(data.message);return}if(data.type==='ir'){if(!data.ok)toast('红外指令未发送，请检查红外配件');return}if(data.type==='irPair'){if(!data.ok)toast('连接设置失败，请重新搜索');return}if(data.type==='effect'){if(previewFeedback)previewFeedback.textContent=data.ok?'已发送灯效预览':data.message;return}if(data.type==='bindings'){bindingSaving=false;clearTimeout(bindingTimer);if(data.ok){bindingDirty=false;bindingDraft=null;bindingEffectsDraft=null} $('binding-feedback').textContent=data.message;toast(data.message);ws.send('web:status');return}if(data.type==='ledCount'){ledSaving=false;if(data.ok){ledCurrent=data.count;ledDirty=false;$('led-count').value=String(data.count)}$('led-feedback').textContent=data.ok?'已保存，立即生效':'保存失败，请重试';$('led-save').disabled=!ledDirty;ws.send('web:status');return}if(data.type==='recognition'){showRecognition(data);return}if(data.type==='haConfig'||data.type==='haTest'||data.type==='haScenes'){haReply(data);return}if(data.type==='status'){if(!lastStatus&&!$('model-settings').hidden)readModelInfo();lastStatus=Date.now();expectedDisconnect='';online(true);renderStatus(data);return}}catch(_){}appendLog(String(e.data))};ws.onclose=()=>{clearInterval(statusTimer);online(false);retryTimer=setTimeout(connect,3000)};ws.onerror=()=>ws.close()}
 function renderStatus(s){
  renderIr(s.irSlots,s.irLink,s.receiverConflict,s.receiver);
  renderHa(s);
@@ -355,7 +409,7 @@ function renderStatus(s){
  $('capture-state').textContent=capturing?'正在采集动作，手势识别已暂停':'准备采集动作';
  $('capture-start').hidden=capturing;
  $('capture-stop').hidden=!capturing;
- if(capturing)scheduleCharts();$('back-mode').hidden=s.mode===2;renderBindings(s);syncPractice(s);$('upload-model-file').disabled=!!s.modelUpdating||modelUploading||!$('model-file').files.length;if(s.modelUpdating){document.querySelectorAll('[data-device]').forEach(b=>b.disabled=true);$('connection-text').textContent='正在更新模型'}$('mode').textContent=s.modelUpdating?'正在更新模型':s.mode===2&&(s.imuReady===false||s.inferenceReady===false)?'动作检测恢复中，请稍候':modeNames[s.mode]||'正在切换玩法';document.querySelectorAll('[data-mode]').forEach(card=>card.dataset.active=String(Number(card.dataset.mode)===s.mode));$('bluetooth').textContent=s.bleConnected?'已配对连接':s.bleEnabled?'已开启，等待配对':'蓝牙已关闭';$('charging').textContent=s.charging?'正在充电':'未在充电';$('version').textContent=s.version;$('wifi-name').textContent=s.ssid;$('wifi-pass').textContent=s.password;document.querySelectorAll('.ble-name').forEach(el=>el.textContent=s.bleName);$('receiver-status').textContent=s.receiverConflict?'信道冲突':s.irLink?.online?'已连接':s.irLink?.paired?'等待设备':'未连接';const select=$('pattern');const options=JSON.stringify(s.patterns);if(select.dataset.options!==options){const previous=select.value;select.replaceChildren();s.patterns.forEach((name,index)=>{const option=document.createElement('option');option.value=index;option.textContent=({MugglesWand:'魔杖文字',Star:'星星',Rainbow:'彩虹'})[name]||name;select.appendChild(option)});select.dataset.options=options;if([...select.options].some(o=>o.value===previous))select.value=previous}select.disabled=!select.options.length;if(practice&&s.mode!==2){$('practice-title').textContent='当前已切换玩法';$('practice-detail').textContent='点「返回手势识别」后继续挥杖练习。'}}
+ if(capturing)scheduleCharts();$('back-mode').hidden=s.mode===2;renderBindings(s);syncPractice(s);$('upload-model-file').disabled=!!s.modelUpdating||modelUploading||!$('model-file').files.length;if(s.modelUpdating){document.querySelectorAll('[data-device]').forEach(b=>b.disabled=true);$('connection-text').textContent='正在更新模型'}$('mode').textContent=s.modelUpdating?'正在更新模型':s.mode===2&&(s.imuReady===false||s.inferenceReady===false)?'动作检测恢复中，请稍候':modeNames[s.mode]||'正在切换玩法';document.querySelectorAll('[data-mode]').forEach(card=>card.dataset.active=String(Number(card.dataset.mode)===s.mode));$('bluetooth').textContent=s.bleConnected?'已配对连接':s.bleEnabled?'已开启，等待配对':'蓝牙已关闭';$('charging').textContent=s.charging?'正在充电':'未在充电';$('version').textContent=s.version;$('wifi-name').textContent=s.ssid;$('wifi-pass').textContent=s.password;document.querySelectorAll('.ble-name').forEach(el=>el.textContent=s.bleName);$('receiver-status').textContent=!s.receiver?'已关闭':s.receiverConflict?'信道冲突':s.irLink?.online?'已连接':s.irLink?.paired?'等待设备':'未连接';const select=$('pattern');const options=JSON.stringify(s.patterns);if(select.dataset.options!==options){const previous=select.value;select.replaceChildren();s.patterns.forEach((name,index)=>{const option=document.createElement('option');option.value=index;option.textContent=({MugglesWand:'魔杖文字',Star:'星星',Rainbow:'彩虹'})[name]||name;select.appendChild(option)});select.dataset.options=options;if([...select.options].some(o=>o.value===previous))select.value=previous}select.disabled=!select.options.length;if(practice&&s.mode!==2){$('practice-title').textContent='当前已切换玩法';$('practice-detail').textContent='点「返回手势识别」后继续挥杖练习。'}}
 function appendLog(text){pending+=text;const lines=pending.split('\n');pending=lines.pop().slice(-2048);for(let line of lines){line=line.replace(/\r$/,'');if(!line)continue;logs.push(line);if(logs.length>180)logs.shift();const sample=line.match(/^(-?\d+\.?\d*),(-?\d+\.?\d*),(-?\d+)$/);if(sample){motion.push(sample.slice(1).map(Number));if(motion.length>200)motion.shift();scheduleCharts()}}const el=$('log-window');if(!$('advanced').hidden&&$('diagnostic-log').open){el.textContent=logs.join('\n');el.scrollTop=el.scrollHeight}}
 let practiceCatalog='';
 function practiceTargetPhrase(){const i=Number($('practice-target').value);return bindingState?.gestureProfile==='legacy-v1'&&i===5?'画一个竖着的 8':'画手势 '+(bindingState?.gestureLabels[i]||'')}
@@ -378,14 +432,14 @@ function bindingControls(){ $('save-bindings').hidden=$('reload-bindings').hidde
 function bindingChanged(){updateBindingSummaries();bindingDirty=JSON.stringify(bindingDraft)!==JSON.stringify(bindingState.bindings)||JSON.stringify(bindingEffectsDraft)!==JSON.stringify(bindingState.gestureEffects);$('binding-feedback').textContent=bindingDirty?'有未保存的修改':'没有未保存的修改';bindingControls()}
 function updateBindingSummaries(){
  document.querySelectorAll('.binding-row').forEach((row,i)=>{
-  const action=names[bindingDraft[i]]||'不执行功能';
+  const action=names[bindingDraft[i]]||(bindingDraft[i]>=12&&bindingDraft[i]<=43?'红外信号 '+(bindingDraft[i]-11):'不执行功能');
   const effect=bindingState.lightEffects.find(item=>item.id===bindingEffectsDraft[i])?.name||'默认灯效';
   row.querySelector('.binding-summary span').textContent=action+' · '+effect+'  ›';
  });
 }
 function renderBindings(s){
  if(!Array.isArray(s.bindings)||s.bindings.length<2||s.bindings.length>16||!Array.isArray(s.gestureLabels)||s.gestureLabels.length!==s.bindings.length||!Array.isArray(s.gestureEffects)||s.gestureEffects.length!==s.bindings.length||!Array.isArray(s.lightEffects)){$('binding-feedback').textContent='请先升级支持独立灯效的新固件';$('save-bindings').disabled=true;$('reload-bindings').disabled=true;return}
- s.bindings=s.bindings.map(action=>names[action]?action:-1);
+ s.bindings=s.bindings.map(action=>names[action]||(action>=12&&action<=43)?action:-1);
  const changed=bindingState?.gestureProfile!==s.gestureProfile;bindingState=s;
  if(changed){bindingDirty=false;bindingDraft=[...s.bindings];bindingEffectsDraft=[...s.gestureEffects];$('gesture-mapping').replaceChildren();
  s.gestureLabels.forEach((name,i)=>{
@@ -412,7 +466,7 @@ function renderBindings(s){
   preview.onclick=()=>{if(send('web:effect '+bindingEffectsDraft[i])){previewFeedback=feedback;feedback.textContent='正在发送…'}};
   row.append(glyph,summary,af,ef,preview,feedback);$('gesture-mapping').append(row);
  })}
- if(!bindingDirty&&!bindingSaving){bindingDraft=[...s.bindings];bindingEffectsDraft=[...s.gestureEffects];bindingRevision=s.bindingRevision;document.querySelectorAll('.binding-row').forEach((row,i)=>{row.querySelector('.binding-action-field select').value=String(bindingDraft[i]);row.querySelector('.binding-effect-field select').value=String(bindingEffectsDraft[i])});if(!$('binding-feedback').textContent.startsWith('已保存'))$('binding-feedback').textContent='已读取配置，断电后保留'}
+ if(!bindingDirty&&!bindingSaving){bindingDraft=[...s.bindings];bindingEffectsDraft=[...s.gestureEffects];bindingRevision=s.bindingRevision;document.querySelectorAll('.binding-row').forEach((row,i)=>{const sel=row.querySelector('.binding-action-field select');const val=String(bindingDraft[i]);if(bindingDraft[i]>=12&&bindingDraft[i]<=43&&![...sel.options].some(o=>o.value===val)){const o=document.createElement('option');o.value=val;o.textContent=names[bindingDraft[i]]||'红外信号 '+(bindingDraft[i]-11)+'（未同步）';sel.append(o)}sel.value=val;row.querySelector('.binding-effect-field select').value=String(bindingEffectsDraft[i])});if(!$('binding-feedback').textContent.startsWith('已保存'))$('binding-feedback').textContent='已读取配置，断电后保留'}
  updateBindingSummaries();
  $('binding-model').textContent='当前模型：'+s.gestureProfileTitle;$('binding-profile-note').hidden=s.gestureProfile!=='legacy-v1';$('binding-profile-note').textContent=s.gestureProfile!=='legacy-v1'?'功能和灯效可以分别选择':'当前是原版模型，下面是原来的8类手势。安装自己训练的模型后会显示字母或符号。';if(!s.bindingsWritable)$('binding-feedback').textContent='设备配置存储不可用，暂时不能保存';bindingControls()
 }

@@ -75,7 +75,7 @@ static void sendWebStatus(AsyncWebSocketClient *client)
 {
     // Only read cached state here: no I2C transactions in AsyncTCP callbacks.
     String message;
-    message.reserve(2600);
+    message.reserve(3800);
     message = "{\"type\":\"status\",\"version\":";
     message += jsonString(FIRMWARE_VER);
     message += ",\"ssid\":" + jsonString(AP_SSID);
@@ -96,6 +96,16 @@ static void sendWebStatus(AsyncWebSocketClient *client)
     message += ",\"irSlots\":" + ir_link_json();
     message += ",\"irLink\":" + ir_link_connection_json();
     message += ",\"haState\":" + String(static_cast<int>(ha_state()));
+    message += ",\"haSceneMax\":" + String(kMaxHaScenes);
+    message += ",\"haScenes\":[";
+    const int haCount = ha_scene_count();
+    for (int i = 0; i < haCount; ++i) {
+        if (i) message += ',';
+        char name[kHaSceneNameMaxBytes + 1]{};
+        ha_scene_name(i, name, sizeof(name));
+        message += jsonString(name);
+    }
+    message += "]";
     message += ",\"internalFree\":" + String(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     message += ",\"internalMin\":" + String(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     message += ",\"internalLargest\":" + String(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
@@ -237,6 +247,42 @@ static void onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client,
             }
             else if (strcmp(cmd, "web:ha-test") == 0) {
                 if (!ha_send(-1)) client->text("{\"type\":\"haTest\",\"ok\":false}");
+            }
+            else if (strcmp(cmd, "web:ha-scene-add") == 0) {
+                bool ok = ha_scene_add();
+                client->text(String("{\"type\":\"haScenes\",\"op\":\"add\",\"ok\":") + (ok ? "true" : "false") + "}");
+                sendWebStatus(client);
+            }
+            else if (strcmp(cmd, "web:ha-scene-remove") == 0) {
+                bool ok = ha_scene_remove_last();
+                client->text(String("{\"type\":\"haScenes\",\"op\":\"remove\",\"ok\":") + (ok ? "true" : "false") + "}");
+                sendWebStatus(client);
+            }
+            else if (strncmp(cmd, "web:ha-scene-name ", 18) == 0) {
+                const char *p = cmd + 18;
+                unsigned index = 0;
+                int consumed = 0;
+                if (sscanf(p, "%u%n", &index, &consumed) != 1 || consumed == 0) {
+                    client->text("{\"type\":\"haScenes\",\"op\":\"name\",\"ok\":false}");
+                } else {
+                    const char *name = p + consumed;
+                    if (*name == ' ') ++name;
+                    else if (*name != '\0') {
+                        client->text("{\"type\":\"haScenes\",\"op\":\"name\",\"ok\":false}");
+                        break;
+                    }
+                    bool ok = ha_scene_set_name(static_cast<int>(index), name);
+                    client->text(String("{\"type\":\"haScenes\",\"op\":\"name\",\"ok\":") + (ok ? "true" : "false") + "}");
+                    sendWebStatus(client);
+                }
+            }
+            else if (strncmp(cmd, "web:ha-scene-send ", 18) == 0) {
+                unsigned scene = 0;
+                char extra = 0;
+                bool parsed = sscanf(cmd + 18, "%u %c", &scene, &extra) == 1;
+                const int action = parsed ? ha_scene_to_action(static_cast<int>(scene)) : -1;
+                bool ok = action >= 0 && ha_send(action);
+                client->text(String("{\"type\":\"haScenes\",\"op\":\"send\",\"ok\":") + (ok ? "true" : "false") + "}");
             }
             else if (strncmp(cmd, "web:bindings", 12) == 0) {
                 int8_t actions[kMaxGestureClasses],effects[kMaxGestureClasses]; uint32_t revision;

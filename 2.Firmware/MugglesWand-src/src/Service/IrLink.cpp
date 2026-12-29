@@ -2,16 +2,18 @@
 #include "AP.h"
 #include <cstring>
 #include <Preferences.h>
+#include <WiFi.h>
 
 namespace {
-constexpr uint8_t kSlots = 32, kState = 0x50;
+constexpr uint8_t kSlots = 32, kPing = 0x45, kState = 0x50;
 struct Slot { uint8_t state; char name[49]; uint32_t seen; };
 Slot slots[kSlots] = {};
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 Preferences pairingStore;
 uint8_t pairedMac[6] = {}, candidateMac[6] = {};
-bool hasPair = false, hasCandidate = false, pairingWritable = false;
-uint32_t candidateSeen = 0;
+bool hasPair = false, hasCandidate = false, pairingWritable = false, pingRequested = false;
+uint32_t candidateSeen = 0, lastPingAt = 0;
+uint8_t lastPingChannel = 0;
 String macText(const uint8_t mac[6]) {
     char text[18];
     snprintf(text, sizeof(text), "%02X:%02X:%02X:%02X:%02X:%02X",
@@ -54,6 +56,29 @@ void ir_link_init() {
         hasPair = true;
     }
 }
+void ir_link_tick() {
+    if (!espnow_is_running() || espnow_channel_conflict()) return;
+    const uint32_t now = millis();
+    const uint8_t ch = static_cast<uint8_t>(WiFi.channel());
+    const bool channelChanged = ch != lastPingChannel;
+    uint8_t target[6];
+    bool selected, requested;
+    portENTER_CRITICAL(&mux);
+    selected = hasPair;
+    requested = pingRequested;
+    if (selected) memcpy(target, pairedMac, 6);
+    portEXIT_CRITICAL(&mux);
+    const uint32_t elapsed = now - lastPingAt;
+    if (!channelChanged && (!requested || elapsed < 150) && elapsed < 3000) return;
+    portENTER_CRITICAL(&mux);
+    pingRequested = false;
+    portEXIT_CRITICAL(&mux);
+    lastPingAt = now;
+    lastPingChannel = ch;
+    const uint8_t packet[2] = {kPing, 0};
+    if (selected) espnow_send_to(target, packet, sizeof(packet));
+    else espnow_send_data(packet, sizeof(packet));
+}
 void ir_link_receive(const uint8_t *mac, const uint8_t *data, int length) {
     if (length != 52 || data[0] != kState || data[1] >= kSlots) return;
     portENTER_CRITICAL(&mux);
@@ -70,6 +95,7 @@ void ir_link_receive(const uint8_t *mac, const uint8_t *data, int length) {
     memcpy(slot.name, data + 3, 49);
     slot.name[48] = 0;
     slot.seen = millis();
+    pingRequested = true;
     portEXIT_CRITICAL(&mux);
 }
 bool ir_link_command(uint8_t type, uint8_t slot, const char *name) {

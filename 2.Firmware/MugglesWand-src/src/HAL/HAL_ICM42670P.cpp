@@ -342,9 +342,9 @@ int ICM42670::enableFifoInterrupt(uint8_t intpin, ICM42670_irq_handler handler, 
     int1_config.INV_FIFO_THS = INV_IMU_ENABLE;
     rc |= inv_imu_set_config_int1(&icm_driver, &int1_config);
     rc |= inv_imu_write_reg(&icm_driver, FIFO_CONFIG2, 1, &fifo_watermark);
-    // Set fifo_wm_int_w generating condition : fifo_wm_int_w generated when counter == threshold
+    // Set fifo_wm_int_w generating condition : fifo_wm_int_w generated when counter >= threshold
     if (inv_imu_read_reg(&icm_driver, FIFO_CONFIG5_MREG1, 1, &data) != 0) return -1;
-    data &= (uint8_t)~FIFO_CONFIG5_WM_GT_TH_EN;
+    data |= (uint8_t)FIFO_CONFIG5_WM_GT_TH_EN;
     rc |= inv_imu_write_reg(&icm_driver, FIFO_CONFIG5_MREG1, 1, &data);
     // Disable APEX to use 2.25kB of fifo for raw data
     data = SENSOR_CONFIG3_APEX_DISABLE_MASK;

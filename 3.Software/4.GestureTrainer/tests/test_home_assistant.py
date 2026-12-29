@@ -118,6 +118,22 @@ int main(){
  ha_init();
  ha_start();
  assert(ha_state()==HaState::Disabled && !task && !ha_send(8));
+ assert(ha_scene_count()==4 && !ha_scene_remove_last());
+ char nameBuf[64]{};
+ assert(ha_scene_name(0, nameBuf, sizeof(nameBuf)) && std::string(nameBuf)=="");
+ assert(!ha_scene_name(4, nameBuf, sizeof(nameBuf)));
+ assert(ha_scene_set_name(0, "客厅吸顶灯"));
+ assert(ha_scene_name(0, nameBuf, sizeof(nameBuf)) && std::string(nameBuf)=="客厅吸顶灯");
+ assert(!ha_scene_set_name(0, std::string(49, 'a').c_str()));
+ assert(!ha_scene_set_name(0, "bad\nname"));
+ assert(!ha_scene_set_name(4, "out-of-range"));
+ assert(ha_scene_add() && ha_scene_count()==5);
+ assert(ha_scene_set_name(4, "晚安模式"));
+ assert(ha_scene_name(4, nameBuf, sizeof(nameBuf)) && std::string(nameBuf)=="晚安模式");
+ for(int i=5;i<16;++i) assert(ha_scene_add());
+ assert(ha_scene_count()==16 && !ha_scene_add());
+ for(int i=16;i>5;--i) assert(ha_scene_remove_last());
+ assert(ha_scene_count()==5);
  const std::string config="1\nHome 2.4G\n12345678\n192.168.1.22\n1883\nwand\nsecret";
  assert(save("1\nHome\nshort\n192.168.1.22\n1883\nwand\nsecret")==HaSave::Invalid);
  assert(save("1\nHome\n12345678\n192.168.1.22\n999999999999999999\nwand\nsecret")==HaSave::Invalid);
@@ -125,9 +141,13 @@ int main(){
  assert(!ha_uses_wifi()); // Saving does not change the live connection until reboot.
  failWrite=true;
  assert(save("0\n\n\n\n\n\n")==HaSave::StorageError);
+ assert(!ha_scene_add());
  failWrite=false;
  ha_init();
  assert(ha_uses_wifi());
+ assert(ha_scene_count()==5);
+ assert(ha_scene_name(0, nameBuf, sizeof(nameBuf)) && std::string(nameBuf)=="客厅吸顶灯");
+ assert(ha_scene_name(4, nameBuf, sizeof(nameBuf)) && std::string(nameBuf)=="晚安模式");
  ha_start();
  assert(task && !ha_send(-1));
  int step=0;
@@ -142,28 +162,39 @@ int main(){
   case 2:
    assert(ha_state()==HaState::Ready && messages.size()==2);
    assert(messages[0].retained && messages[0].topic.find("homeassistant/event/")==0);
+   assert(messages[0].payload.find("\"scene_5\"")!=std::string::npos);
+   assert(messages[0].payload.find("\"scene_6\"")==std::string::npos);
    assert(messages[1].retained && messages[1].payload=="online");
-   assert(ha_send(8));
+   assert(ha_send(44));
+   assert(!ha_send(45));
    break;
   case 3:
-   assert(messages.size()==3 && !messages.back().retained && messages.back().payload=="{\"event_type\":\"scene_1\"}");
+   assert(messages.size()==3 && !messages.back().retained && messages.back().payload=="{\"event_type\":\"scene_5\"}");
+   assert(ha_scene_add() && ha_scene_count()==6);
+   assert(ha_send(45));
+   break;
+  case 4:
+   // Discovery republished with scene_6, and scene_6 event sent
+   assert(messages.size()==5);
+   assert(messages[3].retained && messages[3].payload.find("\"scene_6\"")!=std::string::npos);
+   assert(!messages[4].retained && messages[4].payload=="{\"event_type\":\"scene_6\"}");
    assert(ha_send(9));
    wifiStatus=0;
    break;
-  case 4:
-   assert(ha_state()==HaState::ConnectingWifi && messages.size()==3 && !ha_send(9));
+  case 5:
+   assert(ha_state()==HaState::ConnectingWifi && messages.size()==5 && !ha_send(9));
    wifiStatus=WL_CONNECTED;
    break;
-  case 5:
-   assert(ha_state()==HaState::Ready && messages.size()==5);
+  case 6:
+   assert(ha_state()==HaState::Ready && messages.size()==7);
    assert(ha_send(10));
    now+=751;
    break;
-  case 6:
-   assert(messages.size()==5 && ha_send(-1));
-   break;
   case 7:
-   assert(messages.size()==6 && !messages.back().retained && messages.back().payload=="{\"event_type\":\"test\"}");
+   assert(messages.size()==7 && ha_send(-1));
+   break;
+  case 8:
+   assert(messages.size()==8 && !messages.back().retained && messages.back().payload=="{\"event_type\":\"test\"}");
    assert(reply=="{\"type\":\"haTest\",\"ok\":true}");
    ota=true;
    break;

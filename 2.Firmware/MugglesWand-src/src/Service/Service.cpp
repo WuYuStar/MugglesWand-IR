@@ -61,7 +61,7 @@ static void system_service_task(void *param)
             switch (event.id)
             {
             case EVENT_SYS_INFO:
-                DualSerial.printf("%s V%s\nBuild Time: %s\nCore Temperature: %d°C\nSystem Uptime: %d seconds\nBattery: %.2fV, %.1f%%, %s, %.1f%%/h\n",
+                DualSerial.printf("%s V%s\nBuild Time: %s\nCore Temperature: %d°C\nSystem Uptime: %d seconds\nBattery: %.2fV, %.1f%%, %s, %.1f%%/h\nIMU: %s\n",
                                   PROJECT_NAME,
                                   FIRMWARE_VER,
                                   BUILD_TIME,
@@ -70,7 +70,8 @@ static void system_service_task(void *param)
                                   HAL::MAX17048_getVoltage(),
                                   HAL::MAX17048_getSOC(),
                                   HAL::power_getChargeStatus() ? "Charging" : "Discharging",
-                                  HAL::MAX17048_getChangeRate());
+                                  HAL::MAX17048_getChangeRate(),
+                                  HAL::ICM42670P_diagSummary());
                 break;
 
             case EVENT_SYS_REBOOT:
@@ -94,7 +95,9 @@ static void system_service_task(void *param)
 
             case EVENT_SYS_SHUTDOWN:
                 DualSerial.println("Shutting down...");
-                HAL::power_off();
+                EventBus::publish(EVENT_IMU_RESET_MUX); // IMU 进入 sleep 模式
+                HAL::ws2812_stop();
+                shutdown_sleep_enter();
                 break;
 
             case EVENT_SYS_OTA:

@@ -69,7 +69,7 @@ static void app_task(void *pvParameters)
                 default:
                     if (event.param1.i32 >= 12 && event.param1.i32 <= 43) {
                         ir_link_command(0x42, static_cast<uint8_t>(event.param1.i32 - 12));
-                    } else if (event.param1.i32 >= kFirstHaAction) ha_send(event.param1.i32);
+                    } else if (ha_action_valid(event.param1.i32)) ha_send(event.param1.i32);
                     break;
                 }
                 if(event.param1.i32>=0){

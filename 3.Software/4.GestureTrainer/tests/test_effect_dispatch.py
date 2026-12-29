@@ -69,6 +69,9 @@ int main(){
  externalSlot=31;
  run(EVENT_GESTURE_DETECTED,43,0);assert(external==1&&!defaultFx&&customFx==-99);
  run(EVENT_GESTURE_TRIGGER,43,-1);assert(external==1&&!defaultFx&&customFx==-99);
+ haAction=-99;run(EVENT_GESTURE_TRIGGER,44,21);assert(haAction==44&&customFx==21&&!external&&!lumos);
+ haAction=-99;run(EVENT_GESTURE_TRIGGER,55,-1);assert(haAction==55&&!external&&!lumos);
+ haAction=-99;run(EVENT_GESTURE_TRIGGER,56,-1);assert(haAction==-99&&!external&&!lumos);
 }
 ''')
             exe=root/('dispatch.exe' if os.name=='nt' else 'dispatch')

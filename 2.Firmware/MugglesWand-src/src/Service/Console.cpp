@@ -3,6 +3,7 @@
 */
 #include <Arduino.h>
 #include "Console.h"
+#include "CrashReport.h"
 #include "DualPrint.h"
 #include "EventBus.h"
 #include "GestureBindings.h"
@@ -54,7 +55,11 @@ void console_parse(char *cmd)
 
     if (!strcmp(token, "debug"))
     {
-        EventBus::publish(EVENT_SYS_DEBUG);
+        char *sub_command = strtok_r(nullptr, " \r\n", &context);
+        if (sub_command != NULL && !strcmp(sub_command, "crash"))
+            crash_report_print();
+        else
+            EventBus::publish(EVENT_SYS_DEBUG);
     }
     else if (!strcmp(token, "info"))
     {

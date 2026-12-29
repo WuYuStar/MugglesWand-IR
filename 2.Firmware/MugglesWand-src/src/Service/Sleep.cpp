@@ -36,7 +36,25 @@ const char *sleep_wake_source()
 
 void sleep_enter()
 {
-    DualSerial.println("[SLEEP] Enter deep sleep");
+    DualSerial.println("[SLEEP] Enter deep sleep (wakeup:KEY+WoM)");
+    delay(100); // 等待串口输出完成
+
+    esp_deep_sleep_start();
+}
+
+void shutdown_sleep_enter()
+{
+    // 长按触发关机时手指可能还按着；一直等到松开再睡，
+    // 否则 EXT1 的低电平条件在入睡瞬间已成立，会立刻唤醒自己
+    DualSerial.println("[SLEEP] Waiting for key release...");
+    while (digitalRead(PIN_KEY) == LOW)
+    {
+        delay(10);
+    }
+
+    esp_sleep_enable_ext1_wakeup(1ULL << PIN_KEY, ESP_EXT1_WAKEUP_ANY_LOW);
+    delay(100); // 给 IMU/外设留出进入低功耗的时间
+    DualSerial.println("[SLEEP] Enter deep sleep (wakeup:KEY)");
     delay(100); // 等待串口输出完成
 
     esp_deep_sleep_start();

@@ -28,6 +28,9 @@ struct Recording {
 } recording = {};
 bool learning = false, probing = false, storageReady = false;
 uint32_t deadline = 0, received = 0;
+uint32_t lastRadioMs = 0, lastScanStepMs = 0;
+uint8_t currentChannel = 1, savedChannel = 1;
+bool channelDirty = false;
 String command;
 uint8_t activeSlot = 0;
 char names[kIrSlots][kIrNameSize] = {};
@@ -39,9 +42,11 @@ bool valid();
 
 void onEspNow(const uint8_t *, const uint8_t *data, int length) {
   if (length < 2 || length > static_cast<int>(sizeof(pending)) ||
-      data[0] < kIrList || data[0] > kIrRename || data[1] >= kIrSlots) return;
+      data[0] < kIrList || data[0] > kIrPing || data[1] >= kIrSlots) return;
   portENTER_CRITICAL(&pendingMux);
-  if (!pendingSize) { memcpy(pending, data, length); pendingSize = length; }
+  lastRadioMs = millis();
+  if (currentChannel != savedChannel) channelDirty = true;
+  if (data[0] != kIrPing && !pendingSize) { memcpy(pending, data, length); pendingSize = length; }
   portEXIT_CRITICAL(&pendingMux);
 }
 void report(uint8_t slot, uint8_t state) {
@@ -60,11 +65,40 @@ bool loadSlot(uint8_t slot) {
 }
 void handleRadio() {
   uint8_t message[sizeof(pending)], length;
+  bool saveChannel = false;
+  uint8_t channelToSave = 1;
   portENTER_CRITICAL(&pendingMux);
   length = pendingSize;
   if (length) { memcpy(message, pending, length); pendingSize = 0; }
+  if (channelDirty) { channelDirty = false; saveChannel = true; channelToSave = currentChannel; }
   portEXIT_CRITICAL(&pendingMux);
-  if (!length) return;
+  if (saveChannel && storageReady) {
+    prefs.putUChar("ch", channelToSave);
+    portENTER_CRITICAL(&pendingMux);
+    savedChannel = channelToSave;
+    portEXIT_CRITICAL(&pendingMux);
+    Serial.printf("IR_CHANNEL locked=%u\n", channelToSave);
+  }
+  if (!length) {
+    const uint32_t now = millis();
+    uint8_t nextChannel = 0;
+    if (!learning && !probing && static_cast<int32_t>(now - lastScanStepMs) >= 250) {
+      portENTER_CRITICAL(&pendingMux);
+      if (static_cast<int32_t>(now - lastRadioMs) >= 8000) {
+        currentChannel = (currentChannel % 13) + 1;
+        nextChannel = currentChannel;
+      }
+      portEXIT_CRITICAL(&pendingMux);
+    }
+    if (nextChannel) {
+      lastScanStepMs = now;
+      esp_wifi_set_channel(nextChannel, WIFI_SECOND_CHAN_NONE);
+      IrStatePacket packet = {kIrState, 0, static_cast<uint8_t>(present[0] ? 1 : 0), {}};
+      strncpy(packet.name, names[0], kIrNameSize - 1);
+      esp_now_send(broadcast, reinterpret_cast<uint8_t *>(&packet), sizeof(packet));
+    }
+    return;
+  }
   const uint8_t type = message[0], slot = message[1];
   if (type == kIrList) { for (uint8_t i = 0; i < kIrSlots; ++i) { report(i, learning && activeSlot == i ? 2 : present[i] ? 1 : 0); delay(4); } return; }
   if (type == kIrLearn) {
@@ -215,13 +249,18 @@ void setup() {
     }
   }
   loadSlot(0);
+  if (storageReady) {
+    uint8_t ch = prefs.getUChar("ch", 1);
+    if (ch >= 1 && ch <= 13) currentChannel = savedChannel = ch;
+  }
+  lastRadioMs = millis();
   sender.reset(new IRsend(kTx, false)); sender->begin();
-  WiFi.mode(WIFI_STA); WiFi.disconnect();
-  esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE);
+  WiFi.mode(WIFI_STA); WiFi.disconnect(); WiFi.setSleep(false);
+  esp_wifi_set_channel(currentChannel, WIFI_SECOND_CHAN_NONE);
   if (esp_now_init() == ESP_OK) {
     esp_now_register_recv_cb(onEspNow);
     esp_now_peer_info_t peer = {};
-    memcpy(peer.peer_addr, broadcast, 6); peer.channel = 1;
+    memcpy(peer.peer_addr, broadcast, 6); peer.channel = 0;
     esp_now_add_peer(&peer);
   }
   receiver.setUnknownThreshold(12);

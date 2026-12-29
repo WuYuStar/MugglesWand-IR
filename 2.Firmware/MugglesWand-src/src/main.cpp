@@ -83,4 +83,6 @@ void setup()
 
 void loop()
 {
+  ir_link_tick();
+  delay(50);
 }

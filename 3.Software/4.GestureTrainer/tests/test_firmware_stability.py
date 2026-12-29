@@ -137,17 +137,21 @@ int main(){
 using TaskHandle_t=void*;using QueueHandle_t=void*;using SemaphoreHandle_t=void*;using QueueSetHandle_t=void*;using QueueSetMemberHandle_t=void*;using BaseType_t=int;
 constexpr unsigned portMAX_DELAY=0xffffffff;
 #define IRAM_ATTR
+#include <cstdio>
+#include <cstring>
 #define pdTRUE 1
 #define pdFALSE 0
 #define pdMS_TO_TICKS(x) (x)
 #define portYIELD_FROM_ISR()
 #define RAD_TO_DEG 57.295779513f
+#define INPUT 1
 #define INPUT_PULLUP 2
 #define FALLING 2
 #define HIGH 1
 #define LOW 0
 extern bool motionPinLow;
 inline void pinMode(int,int){}
+inline void delay(unsigned){}
 inline int digitalRead(int){return motionPinLow?LOW:HIGH;}
 inline void attachInterrupt(int,void(*irq)(),int){if(motionPinLow)irq();}
 inline void detachInterrupt(int){}
@@ -158,13 +162,17 @@ inline void *xQueueCreateSet(int){return (void*)3;}inline void xQueueAddToSet(vo
 inline void xTaskCreatePinnedToCore(void(*)(void*),const char*,int,void*,int,void **handle,int){if(handle)*handle=(void*)4;}
 inline void xSemaphoreGiveFromISR(void*,int*){}inline int xSemaphoreTake(void*,unsigned){return 1;}
 void *xQueueSelectFromSet(void*,unsigned);int xQueueReceive(void*,void*,unsigned);
-struct Bus{void begin(int,int){}};inline Bus Wire;
+struct Bus{
+ void begin(int,int){} void end(){} void setTimeOut(unsigned){} void setClock(unsigned){}
+ void beginTransmission(uint8_t){} size_t write(uint8_t){return 1;}
+ int endTransmission(bool=true){return 1;} uint8_t requestFrom(uint8_t,uint8_t){return 0;} int read(){return 0;}
+};inline Bus Wire;
 ''',
         'HAL.h':r'''
 #pragma once
 #include <Arduino.h>
 class AnimStatus;
-namespace HAL{void ICM42670P_start(int8_t);void ICM42670P_stop();bool ICM42670P_init();int8_t ICM42670P_getDataMux();bool ICM42670P_ready();bool ICM42670P_idle();const char* ICM42670P_modelName();bool ICM42670P_supportsMotionWake();bool ICM42670P_prepareSleep();uint32_t ICM42670P_samples();uint32_t ICM42670P_sampleAge();uint32_t ICM42670P_recoveries();void enable_AnimStatus();void ws2812_set_overlay(AnimStatus*);}
+namespace HAL{void ICM42670P_start(int8_t);void ICM42670P_stop();bool ICM42670P_init();int8_t ICM42670P_getDataMux();bool ICM42670P_ready();bool ICM42670P_idle();const char* ICM42670P_modelName();const char* ICM42670P_diagSummary();bool ICM42670P_supportsMotionWake();bool ICM42670P_prepareSleep();uint32_t ICM42670P_samples();uint32_t ICM42670P_sampleAge();uint32_t ICM42670P_recoveries();void enable_AnimStatus();void ws2812_set_overlay(AnimStatus*);}
 ''',
         'HAL_ICM42670P.h':r'''
 #pragma once

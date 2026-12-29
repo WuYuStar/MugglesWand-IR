@@ -12,7 +12,7 @@ struct Upload {uint8_t *data;size_t size,received;uint32_t ticket;int error;bool
 String jsonString(const char *p){String s="\"";for(;*p;++p){if(*p=='"'||*p=='\\')s+='\\';s+=*p;}return s+'"';}
 void reply(AsyncWebServerRequest *request,int code,const String &json){auto *response=request->beginResponse(code,"application/json; charset=utf-8",json);response->addHeader("Cache-Control","no-store");request->send(response);}
 void release(AsyncWebServerRequest *request){auto *ctx=static_cast<Upload*>(request->_tempObject);if(!ctx)return;if(ctx->reserved)ModelStore::cancel(request);if(ctx->data)heap_caps_free(ctx->data);free(ctx);request->_tempObject=nullptr;}
-String info(){auto job=ModelStore::status();String s="{\"firmware\":\"" FIRMWARE_VER "\",\"protocol\":1,\"contract\":1,\"max_classes\":16,\"max_model_bytes\":"+String(ModelStore::MaxModelBytes);
+String info(){auto job=ModelStore::status();String s="{\"firmware\":\"" FIRMWARE_VER "\",\"protocol\":1,\"contract\":1,\"contracts\":[1,2],\"active_contract\":"+String(ModelStore::contract())+",\"max_classes\":16,\"max_model_bytes\":"+String(ModelStore::MaxModelBytes);
     s+=",\"storage_ready\":";s+=job.storage?"true":"false";s+=",\"updating\":";s+=job.busy?"true":"false";
     s+=",\"active_hash\":"+jsonString(ModelStore::active_hash())+",\"source\":"+jsonString(ModelStore::from_storage()?"stored":"builtin")+",\"gestures\":[";
     for(int i=0;i<gesture_model_count();++i){if(i)s+=',';s+=jsonString(gesture_model_label(i));}

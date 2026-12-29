@@ -7,6 +7,7 @@ constexpr uint8_t kIrLearn = 0x41;
 constexpr uint8_t kIrSend = 0x42;
 constexpr uint8_t kIrDelete = 0x43;
 constexpr uint8_t kIrRename = 0x44;
+constexpr uint8_t kIrPing = 0x45;
 constexpr uint8_t kIrState = 0x50;
 constexpr uint8_t kIrSlots = 32;
 constexpr uint8_t kIrNameSize = 49;

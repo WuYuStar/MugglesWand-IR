@@ -18,6 +18,7 @@ namespace HAL
     bool ICM42670P_ready();
     bool ICM42670P_idle();
     const char *ICM42670P_modelName();
+    const char *ICM42670P_diagSummary();
     bool ICM42670P_supportsMotionWake();
     bool ICM42670P_prepareSleep();
     uint32_t ICM42670P_samples();

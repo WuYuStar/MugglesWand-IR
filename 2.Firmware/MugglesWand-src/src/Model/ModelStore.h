@@ -11,6 +11,13 @@ struct ModelPackageHeader {
     uint8_t reserved[24];
 };
 static_assert(sizeof(ModelPackageHeader)==1088,"Stable model-only wire format");
+constexpr uint32_t kGestureContract = 1;
+constexpr uint32_t kBackgroundGestureContract = 2;
+struct GestureDecisionPolicy {
+    float minScore;
+    float minMargin;
+    bool rejectBackground;
+};
 namespace ModelStore {
 constexpr size_t MaxModelBytes=48*1024;
 constexpr size_t MaxPackageBytes=sizeof(ModelPackageHeader)+MaxModelBytes+32;
@@ -22,6 +29,8 @@ const uint8_t *model_data();
 size_t model_size();
 const float *mean();
 const float *stddev();
+uint32_t contract();
+GestureDecisionPolicy decision_policy();
 const char *active_hash();
 bool from_storage();
 bool busy();

@@ -1,0 +1,2 @@
+25702bc90d1b96ebf72e4bdbdaf2d8fe05fad7e5706fdaf904ffb33a6d6a6e7e  ir-esp32c3-6.5.0-app.bin
+245062cdd241204b61e1ed4789b810ff2dc069e2f10bbed7b6f75bfd474565d1  ir-esp32c3-6.5.0-factory.bin
