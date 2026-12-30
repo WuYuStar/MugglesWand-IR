@@ -11,6 +11,7 @@
 #include "Service/GestureEffects.h"
 #include "Model/ModelStore.h"
 #include "Model/gesture_buffer.h"
+#include "Model/gesture_inference.h"
 #include "HAL/HAL.h"
 #include "HAL/WS2812_Animation/AnimFlow.hpp"
 #include "HAL/WS2812_Animation/AnimBlink.hpp"
@@ -37,6 +38,7 @@ static void app_task(void *pvParameters)
             switch (event.id)
             {
             case EVENT_APP_SET_MODE:
+                if (event.param1.i32 != 2) gesture_learn_cancel();
                 exit_active_modes();
                 EventBus::publish(event.param1.i32 == -1 ? EVENT_IMU_RESET_MUX : EVENT_IMU_SET_MUX,
                                   event.param1.i32);
@@ -83,6 +85,7 @@ static void app_task(void *pvParameters)
             case EVENT_BTN_SHORT_PRESS:
                 if (1 == event.param1.i32)
                 {
+                    gesture_learn_cancel();
                     exit_active_modes();
                     EventBus::publish(EVENT_IMU_SET_MUX,2);
                 }

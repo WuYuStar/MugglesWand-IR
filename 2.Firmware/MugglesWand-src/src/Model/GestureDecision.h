@@ -1,33 +1,22 @@
 #pragma once
-#include "ModelStore.h"
+#include "GestureTemplate.h"
 
 struct GestureDecision {
-    int gesture;
-    float score;
-    bool accepted;
+    int gesture = -1;
+    float score = -1.0f;
+    float secondBestScore = -1.0f;
+    float margin = 100.0f;
+    bool accepted = false;
+    GestureEngine::RejectReason rejectReason = GestureEngine::RejectReason::NoTemplates;
 };
 
-inline GestureDecision decideGesture(const int8_t *scores,int count,float scale,int zero,
-                                    GestureDecisionPolicy policy)
-{
-    int winner=0;
-    int second=-128;
-    for(int i=1;i<count;++i){
-        if(scores[i]>scores[winner]){
-            second=scores[winner];
-            winner=i;
-        }else if(scores[i]>second){
-            second=scores[i];
-        }
-    }
-    const int best=scores[winner];
-    const float score=(best-zero)*scale;
-    bool accepted=score>=policy.minScore;
-    if(policy.rejectBackground){
-        const int background=scores[count];
-        if(background>second)second=background;
-        const float runnerUp=(second-zero)*scale;
-        accepted=accepted&&best>background&&score-runnerUp>=policy.minMargin;
-    }
-    return {winner,score,accepted};
+inline GestureDecision toGestureDecision(const GestureEngine::MatchResult &result) {
+    GestureDecision d;
+    d.gesture = result.hasCandidate ? static_cast<int>(result.gestureIdx) : -1;
+    d.score = result.score;
+    d.secondBestScore = result.secondBestScore;
+    d.margin = result.margin;
+    d.accepted = result.matched;
+    d.rejectReason = result.rejectReason;
+    return d;
 }

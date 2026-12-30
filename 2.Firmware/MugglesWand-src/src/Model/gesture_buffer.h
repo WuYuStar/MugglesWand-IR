@@ -1,37 +1,46 @@
 #pragma once
 #include <Arduino.h>
+#include <stddef.h>
+#include <stdint.h>
 
-// 缓冲区配置
-constexpr int kWindowSize = 100; // 模型输入长度
-constexpr int kNumFeatures = 2;  // 特征数
+// Buffer configuration
+constexpr int kWindowSize = 100;     // Legacy snapshot window length (kept for compatibility)
+constexpr int kRingWindowSize = 200; // 200-sample @ 100 Hz = 2.0 s ring buffer for V7 gesture engine
+constexpr int kNumFeatures = 2;      // (valid_gx, valid_gz)
+constexpr int kMinTriggerSamples = 8;
 
-// 修改后的缓冲区结构
 struct GestureBuffer
 {
-    float history_buffer[kWindowSize][kNumFeatures]; // 环形/滚动缓冲区，永远保存最新的100个点
-    int write_idx;                                   // 下一个写入的位置
-    int total_samples;                               // 总采样数，用于判断是否填满过100个点
+    float history_buffer[kRingWindowSize][kNumFeatures]; // 200-sample rolling ring buffer
+    int write_idx;                                       // Next write index [0..kRingWindowSize-1]
+    int total_samples;                                   // Valid samples accumulated [0..kRingWindowSize]
     uint32_t generation;
-    bool data_ready;                                 // 推理数据是否准备就绪
+    bool data_ready;                                     // Snapshot ready for inference task
 
-    // 专供推理任务读取的线性缓冲区（100个点连续排列）
-    float inference_data[kWindowSize][kNumFeatures];
+    // Chronological snapshot captured when trigger fires
+    float inference_data[kRingWindowSize][kNumFeatures];
+    int snapshot_samples;
 
-    SemaphoreHandle_t mutex;     // 保护缓冲区访问
-    TaskHandle_t inference_task; // 推理任务句柄，用于通知
+    SemaphoreHandle_t mutex;     // Protects buffer access
+    TaskHandle_t inference_task; // Inference task handle notified on trigger
 };
 
 extern GestureBuffer g_gesture_buffer;
 
-// 初始化缓冲区
+// Initialize buffer mutex and clear history
 void initGestureBuffer();
 
-// 添加一个采样点，由 en 决定是否触发推理
+// Push one (valid_gx, valid_gz) sample; trigger=true snapshots history and wakes inference task
 void addSample(float arg1, float arg2, bool en);
 
-// 获取准备好的缓冲区（推理任务调用）
-// 返回 true 表示有数据，buffer_out 指向连续的 100 个点数据
+// Clear buffer and increment generation counter (invalidates stale queued recognition results)
 uint32_t resetGestureBuffer();
-bool acquireBuffer(float *out,uint32_t &generation);
+
+// Acquire up to maxSamples chronological (gx, gz) pairs into out (size >= maxSamples * 2 floats)
+bool acquireGestureSamples(float *out, size_t maxSamples, size_t &outCount, uint32_t &generation);
+
+// Legacy overload: copies latest kWindowSize (100) samples (200 floats) into out
+bool acquireBuffer(float *out, uint32_t &generation);
+
 bool gestureBufferCurrent(uint32_t generation);
 bool gestureBufferReady();

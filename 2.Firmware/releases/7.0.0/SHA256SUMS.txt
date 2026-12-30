@@ -1,0 +1,2 @@
+fae236963f67b43d3f93bc86c03b3516ba7e571e16e2d180993da3f97ade20c8  MugglesWand-7.0.0-app.bin
+ae806c5f0e2abbd87e46dc2231bf35d3e573006275f2baf5a9bbdb76f607c6a1  MugglesWand-7.0.0-factory.bin

@@ -1,0 +1,27 @@
+{
+  "chip": "esp32s3",
+  "version": "7.0.0",
+  "factory_sha256": "ae806c5f0e2abbd87e46dc2231bf35d3e573006275f2baf5a9bbdb76f607c6a1",
+  "reconstruction": "byte-identical",
+  "partition_file_includes": "partition table, erased NVS, initial OTA data",
+  "files": [
+    {
+      "file": "bootloader.bin",
+      "offset": "0x0",
+      "bytes": 32768,
+      "sha256": "284a723baa025981c22f39b7c4be2c9cb2f5e0cb63849ebb3f3c3f0f21ae448e"
+    },
+    {
+      "file": "partitions.bin",
+      "offset": "0x8000",
+      "bytes": 32768,
+      "sha256": "f9c122d619c59e88e8409892cf95b982d9942944beef72760a313bec49e93f1e"
+    },
+    {
+      "file": "firmware.bin",
+      "offset": "0x10000",
+      "bytes": 1393760,
+      "sha256": "fae236963f67b43d3f93bc86c03b3516ba7e571e16e2d180993da3f97ade20c8"
+    }
+  ]
+}

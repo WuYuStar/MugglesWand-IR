@@ -1,6 +1,6 @@
 /*
     AP Web Dashboard — 为AP模式提供网页控制面板
-    功能：新手引导、玩法体验、真实设备状态、练习反馈和高级诊断
+    功能：新手引导、玩法体验、板端手势录制管理、真实设备状态、练习反馈和高级诊断
 */
 #include "AP_Web.h"
 #include "Sleep.h"
@@ -10,6 +10,7 @@
 #include "Service/EventBus.h"
 #include "Service/GestureBindings.h"
 #include "Service/GestureEffects.h"
+#include "Model/GestureStore.h"
 #include "Model/ModelStore.h"
 #include "Model/gesture_inference.h"
 #include "ModelHttp.h"
@@ -38,24 +39,99 @@ static bool webRoutesSet = false;
 static String jsonString(const char *value)
 {
     String result = "\"";
-    for (const unsigned char *p = reinterpret_cast<const unsigned char *>(value); *p; ++p)
+    if (value)
     {
-        if (*p == '"' || *p == '\\')
+        for (const unsigned char *p = reinterpret_cast<const unsigned char *>(value); *p; ++p)
         {
-            result += '\\';
-            result += static_cast<char>(*p);
+            if (*p == '"' || *p == '\\')
+            {
+                result += '\\';
+                result += static_cast<char>(*p);
+            }
+            else if (*p < 0x20)
+            {
+                char escaped[7];
+                snprintf(escaped, sizeof(escaped), "\\u%04x", *p);
+                result += escaped;
+            }
+            else
+                result += static_cast<char>(*p);
         }
-        else if (*p < 0x20)
-        {
-            char escaped[7];
-            snprintf(escaped, sizeof(escaped), "\\u%04x", *p);
-            result += escaped;
-        }
-        else
-            result += static_cast<char>(*p);
     }
     result += '"';
     return result;
+}
+
+static void onGestureResult(const GestureEngine::MatchResult &result, int action, int effect)
+{
+    if (!webRunning) return;
+    char message[320];
+    snprintf(message, sizeof(message),
+             "{\"type\":\"recognition\",\"id\":%u,\"action\":%d,\"effect\":%d,\"confidence\":%.4f,"
+             "\"score\":%.1f,\"accepted\":%s,\"hasSecond\":%s,\"secondId\":%u,\"secondScore\":%.1f,"
+             "\"margin\":%.1f,\"rejectReason\":%u}",
+             static_cast<unsigned>(result.gestureIdx),
+             action,
+             effect,
+             result.score / 100.0f,
+             result.score,
+             result.matched ? "true" : "false",
+             result.hasSecondBest ? "true" : "false",
+             static_cast<unsigned>(result.secondGestureIdx),
+             result.hasSecondBest ? result.secondBestScore : -1.0f,
+             result.margin,
+             static_cast<unsigned>(result.rejectReason));
+    webSocket.textAll(message);
+}
+
+static void onLearnState(const GestureLearnState &st)
+{
+    if (!webRunning) return;
+    String msg;
+    msg.reserve(460);
+    msg = "{\"type\":\"learnState\",\"active\":";
+    msg += st.active ? "true" : "false";
+    msg += ",\"pending\":";
+    msg += st.pending ? "true" : "false";
+    msg += ",\"appendMode\":";
+    msg += st.appendMode ? "true" : "false";
+    msg += ",\"gestureIdx\":";
+    msg += String(st.gestureIdx);
+    msg += ",\"capturedCount\":";
+    msg += String(st.capturedCount);
+    msg += ",\"maxCapture\":";
+    msg += String(st.maxCapture);
+    msg += ",\"hasConflict\":";
+    msg += st.hasConflict ? "true" : "false";
+    msg += ",\"conflictGesture\":";
+    msg += String(st.conflictGesture);
+    msg += ",\"conflictName\":";
+    msg += jsonString(st.hasConflict ? GestureStore::label(st.conflictGesture) : "");
+    msg += ",\"conflictScore\":";
+    msg += String(st.conflictScore, 1);
+    msg += ",\"remainingMs\":";
+    msg += String(st.remainingMs);
+    msg += ",\"lastSig\":";
+    if (st.capturedCount > 0)
+    {
+        static const char kHex[] = "0123456789abcdef";
+        char hex[GestureEngine::kSignatureLen * 2 + 1];
+        for (size_t i = 0; i < GestureEngine::kSignatureLen; ++i)
+        {
+            hex[i * 2] = kHex[(st.lastSig[i] >> 4) & 0x0F];
+            hex[i * 2 + 1] = kHex[st.lastSig[i] & 0x0F];
+        }
+        hex[GestureEngine::kSignatureLen * 2] = '\0';
+        msg += '"';
+        msg += hex;
+        msg += '"';
+    }
+    else
+    {
+        msg += "\"\"";
+    }
+    msg += "}";
+    webSocket.textAll(msg);
 }
 
 bool ap_web_local(AsyncWebServerRequest *request)
@@ -74,8 +150,9 @@ static bool localWebSocket(AsyncWebServerRequest *request)
 static void sendWebStatus(AsyncWebSocketClient *client)
 {
     // Only read cached state here: no I2C transactions in AsyncTCP callbacks.
+    // Reserve enough space for worst-case 32 gestures + 32 IR slots + 16 HA scenes + 35 light effects.
     String message;
-    message.reserve(3800);
+    message.reserve(8192);
     message = "{\"type\":\"status\",\"version\":";
     message += jsonString(FIRMWARE_VER);
     message += ",\"ssid\":" + jsonString(AP_SSID);
@@ -117,6 +194,13 @@ static void sendWebStatus(AsyncWebSocketClient *client)
     }
     message += "],\"gestureProfile\":" + jsonString(gesture_model_key());
     message += ",\"gestureProfileTitle\":" + jsonString(gesture_model_title());
+    message += ",\"gestureMax\":" + String(kMaxGestureClasses);
+    message += ",\"gestureStorageReady\":";
+    message += GestureStore::storageReady() ? "true" : "false";
+    message += ",\"acceptThreshold\":" + String(gesture_accept_threshold(), 1);
+    message += ",\"marginThreshold\":" + String(gesture_margin_threshold(), 1);
+    message += ",\"learning\":";
+    message += gesture_learn_state().active ? "true" : "false";
     message += ",\"imuModel\":" + jsonString(HAL::ICM42670P_modelName());
     message += ",\"wakeSource\":" + jsonString(sleep_wake_source());
     message += ",\"motionWakeTrial\":";
@@ -128,36 +212,40 @@ static void sendWebStatus(AsyncWebSocketClient *client)
     }
     message += ",\"motionWake\":";
     message += HAL::ICM42670P_supportsMotionWake() ? "true" : "false";
-    message += ",\"imuReady\":";message+=HAL::ICM42670P_ready()?"true":"false";
-    message += ",\"inferenceReady\":";message+=inference_ready()?"true":"false";
-    message += ",\"sampleCount\":"+String(HAL::ICM42670P_samples());
-    message += ",\"sampleAgeMs\":"+String(HAL::ICM42670P_sampleAge());
-    message += ",\"imuRecoveries\":"+String(HAL::ICM42670P_recoveries());
-    message += ",\"uptimeMs\":"+String(millis());
-    message += ",\"freeHeap\":"+String(ESP.getFreeHeap());
-    message += ",\"minFreeHeap\":"+String(ESP.getMinFreeHeap());
+    message += ",\"imuReady\":"; message += HAL::ICM42670P_ready() ? "true" : "false";
+    message += ",\"inferenceReady\":"; message += inference_ready() ? "true" : "false";
+    message += ",\"sampleCount\":" + String(HAL::ICM42670P_samples());
+    message += ",\"sampleAgeMs\":" + String(HAL::ICM42670P_sampleAge());
+    message += ",\"imuRecoveries\":" + String(HAL::ICM42670P_recoveries());
+    message += ",\"uptimeMs\":" + String(millis());
+    message += ",\"freeHeap\":" + String(ESP.getFreeHeap());
+    message += ",\"minFreeHeap\":" + String(ESP.getMinFreeHeap());
     auto bindings = gesture_bindings_state();
+    const int gestureCount = gesture_model_count();
     message += ",\"bindingRevision\":" + String(bindings.revision);
     message += ",\"bindingsWritable\":";
     message += bindings.writable ? "true" : "false";
     message += ",\"gestureLabels\":[";
-    for (int i = 0; i < gesture_model_count(); ++i) {
+    for (int i = 0; i < gestureCount; ++i) {
         if (i) message += ',';
         message += jsonString(gesture_model_label(i));
     }
     message += "],\"bindings\":[";
-    for (int i = 0; i < gesture_model_count(); ++i) {
+    for (int i = 0; i < gestureCount; ++i) {
         if (i) message += ',';
         message += String(bindings.actions[i]);
     }
     message += "],\"gestureEffects\":[";
-    for (int i=0;i<gesture_model_count();++i) {if(i)message+=',';message+=String(bindings.effects[i]);}
-    message += "],\"modelUpdating\":";message+=ModelStore::busy()?"true":"false";
+    for (int i = 0; i < gestureCount; ++i) {
+        if (i) message += ',';
+        message += String(bindings.effects[i]);
+    }
+    message += "],\"modelUpdating\":"; message += ModelStore::busy() ? "true" : "false";
     message += ",\"lightEffects\":[";
-    for (int i=0;i<kGestureEffectChoiceCount;++i) {
-        if(i)message+=',';
-        const auto &fx=kGestureEffects[i];
-        message += "{\"id\":"+String(fx.id)+",\"name\":"+jsonString(fx.name)+",\"group\":"+jsonString(fx.group)+"}";
+    for (int i = 0; i < kGestureEffectChoiceCount; ++i) {
+        if (i) message += ',';
+        const auto &fx = kGestureEffects[i];
+        message += "{\"id\":" + String(fx.id) + ",\"name\":" + jsonString(fx.name) + ",\"group\":" + jsonString(fx.group) + "}";
     }
     message += "]}";
     client->text(message);
@@ -166,6 +254,7 @@ static void sendWebStatus(AsyncWebSocketClient *client)
 static void onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client,
                        AwsEventType type, void *arg, uint8_t *data, size_t len)
 {
+    (void)server;
     switch (type)
     {
     case WS_EVT_CONNECT:
@@ -174,7 +263,7 @@ static void onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client,
         break;
 
     case WS_EVT_DISCONNECT:
-        if(webClients)--webClients;
+        if (webClients) --webClients;
         DualSerial.printf("[Web] Client #%u disconnected\n", client->id());
         break;
 
@@ -185,30 +274,31 @@ static void onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client,
             info->opcode == WS_TEXT)
         {
             constexpr char haPrefix[] = "web:ha-config\n";
-            if (len >= sizeof(haPrefix)-1 && !memcmp(data,haPrefix,sizeof(haPrefix)-1)) {
+            if (len >= sizeof(haPrefix) - 1 && !memcmp(data, haPrefix, sizeof(haPrefix) - 1)) {
                 char fields[320];
-                const size_t size = len - (sizeof(haPrefix)-1);
+                const size_t size = len - (sizeof(haPrefix) - 1);
                 HaSave result = HaSave::Invalid;
-                if (!ModelStore::busy() && size < sizeof(fields) && !memchr(data+sizeof(haPrefix)-1,'\0',size)) {
-                    memcpy(fields,data+sizeof(haPrefix)-1,size);
+                if (!ModelStore::busy() && size < sizeof(fields) && !memchr(data + sizeof(haPrefix) - 1, '\0', size)) {
+                    memcpy(fields, data + sizeof(haPrefix) - 1, size);
                     fields[size] = '\0';
                     result = ha_save(fields);
                 }
                 if (result == HaSave::Saved) client->text("{\"type\":\"haConfig\",\"ok\":true}");
                 else if (result == HaSave::StorageError) client->text("{\"type\":\"haConfig\",\"ok\":false,\"message\":\"保存失败，原配置仍保留\"}");
-                else client->text("{\"type\":\"haConfig\",\"ok\":false,\"message\":\"请检查配置或等待模型更新结束\"}");
+                else client->text("{\"type\":\"haConfig\",\"ok\":false,\"message\":\"请检查配置或稍后重试\"}");
                 break;
             }
             // AsyncTCP owns data; never write a terminator past its frame buffer.
-            // Bound mapping messages and reject binary NULs.
-            if (len == 0 || len >= 128 || memchr(data, '\0', len) != nullptr)
+            // 384-byte bound supports web:bindings for up to 32 gestures (actions + effects) with headroom.
+            if (len == 0 || len >= 384 || memchr(data, '\0', len) != nullptr)
                 return;
-            char cmd[128];
+            char cmd[384];
             memcpy(cmd, data, len);
             cmd[len] = '\0';
             if (strcmp(cmd, "web:status") == 0)
                 sendWebStatus(client);
-            else if(ModelStore::busy())client->text("{\"type\":\"busy\",\"message\":\"正在更新模型，请稍后再操作\"}");
+            else if (ModelStore::busy())
+                client->text("{\"type\":\"busy\",\"message\":\"正在保存手势数据，请稍后再操作\"}");
             else if (strncmp(cmd, "web:led-count ", 14) == 0) {
                 const bool parsed = len == 16 && cmd[14] >= '0' && cmd[14] <= '9' && cmd[15] >= '0' && cmd[15] <= '9';
                 const uint8_t count = parsed ? (cmd[14] - '0') * 10 + cmd[15] - '0' : 0;
@@ -285,7 +375,8 @@ static void onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client,
                 client->text(String("{\"type\":\"haScenes\",\"op\":\"send\",\"ok\":") + (ok ? "true" : "false") + "}");
             }
             else if (strncmp(cmd, "web:bindings", 12) == 0) {
-                int8_t actions[kMaxGestureClasses],effects[kMaxGestureClasses]; uint32_t revision;
+                int8_t actions[kMaxGestureClasses], effects[kMaxGestureClasses];
+                uint32_t revision;
                 BindingSave result = gesture_bindings_parse(cmd, actions, effects, revision)
                     ? gesture_bindings_save(actions, effects, revision) : BindingSave::Invalid;
                 const char *message = result == BindingSave::Saved ? "已保存，立即生效，断电后保留。" :
@@ -297,15 +388,16 @@ static void onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client,
                 client->text(reply);
                 sendWebStatus(client);
             }
-            else if (strncmp(cmd,"web:effect ",11)==0) {
-                const char *p=cmd+11;
-                int id=0;bool valid=*p>='1' && *p<='9';
-                while (*p>='0' && *p<='9' && id<=kGestureEffectMax) id=id*10+*p++-'0';
-                valid=valid && !*p && id>=1 && id<=kGestureEffectMax;
-                bool queued=valid && EventBus::publish(EVENT_GESTURE_FX_PREVIEW,id);
-                String reply="{\"type\":\"effect\",\"ok\":";
-                reply+=queued?"true":"false";
-                reply+=",\"message\":"+jsonString(queued?"灯效预览已发送，不执行功能。":"无法预览，请稍后重试。")+"}";
+            else if (strncmp(cmd, "web:effect ", 11) == 0) {
+                const char *p = cmd + 11;
+                int id = 0;
+                bool valid = *p >= '1' && *p <= '9';
+                while (*p >= '0' && *p <= '9' && id <= kGestureEffectMax) id = id * 10 + *p++ - '0';
+                valid = valid && !*p && id >= 1 && id <= kGestureEffectMax;
+                bool queued = valid && EventBus::publish(EVENT_GESTURE_FX_PREVIEW, id);
+                String reply = "{\"type\":\"effect\",\"ok\":";
+                reply += queued ? "true" : "false";
+                reply += ",\"message\":" + jsonString(queued ? "灯效预览已发送，不执行功能。" : "无法预览，请稍后重试。") + "}";
                 client->text(reply);
             }
             else if (len < 64)
@@ -335,7 +427,7 @@ void ap_web_start(void)
         // 根路径：返回内嵌网页
         webServer.on("/", HTTP_GET, [](AsyncWebServerRequest *request)
                       {
-                          auto *response = request->beginResponse_P(200, "text/html; charset=utf-8", WEB_PAGE);
+                          auto *response = request->beginResponse(200, "text/html; charset=utf-8", WEB_PAGE);
                           response->addHeader("Cache-Control", "no-store");
                           request->send(response);
                       }).setFilter(ap_web_local);
@@ -343,6 +435,8 @@ void ap_web_start(void)
         webRoutesSet = true;
     }
 
+    gesture_set_result_callback(onGestureResult);
+    gesture_set_learn_callback(onLearnState);
     webServer.begin();
     webRunning = true;
     DualSerial.println("[Web] HTTP + WebSocket server started on port 80");
@@ -353,9 +447,11 @@ void ap_web_stop(void)
     if (!webRunning)
         return;
 
+    webRunning = false;
+    gesture_set_result_callback(nullptr);
+    gesture_set_learn_callback(nullptr);
     webSocket.closeAll();
     webServer.end();
-    webRunning = false;
     DualSerial.println("[Web] Server stopped");
 }
 
@@ -378,4 +474,4 @@ void ap_web_gesture_result(int id, float confidence, bool accepted, int action, 
     webSocket.textAll(message);
 }
 
-bool ap_web_has_clients(){return webClients>0;}
+bool ap_web_has_clients() { return webClients > 0; }

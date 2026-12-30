@@ -1,6 +1,8 @@
 #pragma once
 #include <stdint.h>
-constexpr int kMaxGestureClasses=16;
+
+constexpr int kMaxGestureClasses = 32;
+
 int gesture_model_count();
 const char *gesture_model_label(int index);
 const char *gesture_model_key();
